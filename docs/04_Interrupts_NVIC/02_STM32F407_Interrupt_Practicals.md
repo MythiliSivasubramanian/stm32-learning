@@ -435,3 +435,193 @@ When I pressed B1, Green LED4 turned ON. When I released B1, it turned OFF. This
 ### Related STM32CubeIDE Project
 The actual STM32CubeIDE project, including the register-level GPIO polling implementation, is available here:
 [STM32F407 GPIO polling project](https://github.com/MythiliSivasubramanian/Projects_STM32/blob/main/Interrupts_NVIC/Polling/STM32F407_GPIO_Polling/Src/main.c)
+
+
+### GPIO Polling to External Interrupts (EXTI):
+
+In our GPIO polling project, the CPU continuously checked whether the user button (PA0) was pressed with the below C code,
+
+```c
+while (1)
+{
+    if (GPIOA->IDR & (1U << 0))  // if PA0 high
+    {
+        GPIOD->ODR |= (1U << 12); // Set PD12 High
+    }
+    else
+    {
+        GPIOD->ODR &= ~(1U << 12); // Set PD12 low
+    }
+}
+```
+**During polling, the CPU keeps checking PA0, even when nobody presses the button.**
+
+### How External interrupt works:
+Instead of continuously checking PA0, based on the configuration, the microcontroller notifys the CPU when a particular event occurs.
+
+For example:
+1. CPU performs its normal work.
+2. User presses button B1.
+3. Hardware detects the configured edge.
+4. An interrupt request is generated.
+5. CPU temporarily pauses its current work.
+6. CPU executes an Interrupt Service Routine (ISR).
+7. CPU returns to its previous work.
+
+Input : User Button B1 (PA0)
+Output : onboard Green LED4 (PD12)
+**Button press triggers an interrupt to control the LED.**
+
+#### GPIO Polling Vs an External interrupt:
+In polling, the CPU continuously checks the status of a GPIO input pin to determine whether an event, such as a button press, has occurred. This keeps the CPU occupied with repeatedly checking the input, even when no event occurs.
+
+In contrast, with an external interrupt, the hardware is configured to detect a specific event, such as a rising or falling edge on a GPIO pin. When that event occurs, an interrupt request is generated and handled by the CPU.
+
+The CPU can execute its normal tasks without continuously monitoring the input. When an interrupt occurs, it temporarily suspends its current execution, executes the corresponding Interrupt Service Routine (ISR), and then resumes its previous task.
+
+Therefore, external interrupts provide a more event-driven approach and avoid unnecessary continuous polling.
+
+Basically, Polling requires the CPU to continuously monitor an input pin, whereas external interrupts allow hardware to notify the CPU when a configured event occurs. The CPU then executes an ISR to handle the event and resumes its previous execution. This avoids continuous checking and allows the CPU to perform other tasks.
+
+
+As we did in GPIO Polling, the same foundation is to be done. 
+1. Input : User Button B1 (PA0) and Output : Onboard green LED4 PD12
+2. Enable the Input and Output peripheral Clocks using RCC_AHB1ENR
+3. Set input and output Pin using GPIOX_MODER
+The above configurations are exactly the same as in the polling project.
+With EXTI, we no longer need to continuously check PA0. Instead, we configure additional hardware to detect a button event.
+
+Here,  PA0 serves two purposes:
+- It is a GPIO input pin.
+- It can also be connected to the EXTI interrupt system. 
+
+The STM32F407 has an EXTI controller that can detect configured signal transitions and generate interrupt requests.
+
+|Component	| Responsibility |
+|-----------|----------------|
+|SYSCFG	(STM32F4 peripherals)| Routes GPIO port pins to EXTI lines |
+|EXTI (STM32F4 peripherals)| Detects configured edges and generates interrupt requests |
+|NVIC (Cortex-M4 CPU core)	| Controls interrupt enabling and delivery to the CPU |
+
+- GPIOA configuration tells the MCU that PA0 is an input.
+- SYSCFG configuration connects PA0 to EXTI0. 
+
+The STM32F407 has 16 EXTI lines: EXTI0 to EXTI15. Each EXTI line can be connected to the corresponding pin number from one of the GPIO ports.
+
+For example:
+|EXTI line	|Possible GPIO connections|
+|-----------|--------------------------|
+|EXTI0|	PA0, PB0, PC0, PD0, PE0...|
+|EXTI1|	PA1, PB1, PC1, PD1, PE1...|
+|EXTI2|	PA2, PB2, PC2, PD2, PE2...|
+
+EXTI0 can be connected to PA0 or PB0 or PC0, but not all simultaneously. SYSCFG contains the EXTICR registers, which allow us to select which GPIO port is connected to an EXTI line.
+
+### STM32F407 — External Interrupt (EXTI) Project Layout
+
+**Objective:** When the user presses button B1 (PA0), an external interrupt is generated, and the green LED4 (PD12) turns ON.
+
+#### 1. Input and Output:
+-   Input: User Button B1 — PA0 (GPIOA)
+-   Output: Onboard Green LED4 — PD12 (GPIOD)
+
+#### 2. Enable Peripheral Clocks — RCC_AHB1ENR
+Enable the clocks for the GPIO peripherals before accessing their registers.
+- Enable GPIOA clock (bit 0 of RCC_AHB1ENR) RCC->AHB1ENR |= (1U << 0);  // GPIOA
+- Enable GPIOD clock (bit 3 of RCC_AHB1ENR).RCC->AHB1ENR |= (1U << 3);  // GPIOD
+
+#### 3. Configure GPIO Pin Modes — GPIOx_MODER
+Specify the operating mode of each GPIO pin.
+- PA0 -> Input mode (00).
+- PD12 -> Output mode (01).
+```c
+GPIOA->MODER &= ~(3U << 0);   // PA0 input
+GPIOD->MODER &= ~(3U << 24);
+GPIOD->MODER |=  (1U << 24); // PD12 output
+```
+
+#### 4. Configure External Interrupt — EXTI
+#####  4.1 Enable SYSCFG peripheral clock
+SYSCFG belongs to the APB2 peripheral bus. Enable its clock using RCC_APB2ENR — bit 14.
+
+##### 4.2 Configure SYSCFG_EXTICR1
+-   Select GPIO Port A for EXTI0.
+-   Route PA0 -> EXTI0.
+Each EXTICR register handles four EXTI lines.
+
+##### 4.3 Configure EXTI trigger selection
+Use the EXTI registers:
+- EXTI_RTSR — Rising trigger selection.
+- EXTI_FTSR — Falling trigger selection.
+For active-high user button, we'll configure the rising edge.
+
+##### 4.4 Unmask the interrupt
+Use EXTI_IMR (Interrupt Mask Register).
+- Enable EXTI0 interrupt request.
+- This allows the interrupt request to reach the NVIC.
+
+##### 4.5 Understand the pending register
+Use EXTI_PR (Pending Register).
+- Indicates that an interrupt event has occurred.
+- The pending bit must be cleared appropriately.
+
+#### 5. Configure NVIC — Interrupt Controller
+The NVIC (Nested Vectored Interrupt Controller) manages interrupt requests and delivers them to the CPU.
+
+For project:
+- Enable the EXTI0_IRQn interrupt in NVIC.
+- Understand interrupt priority.
+- Understand how the CPU enters the interrupt handler.
+
+#### 6. Write the Interrupt Service Routine (ISR)
+Implement,
+```c
+void EXTI0_IRQHandler(void)
+{
+    // Check and clear EXTI0 pending flag
+
+    // Turn ON LED4 (PD12)
+}
+```
+The CPU executes this function when EXTI0 is serviced.
+
+#### 7. Main Function and Hardware Testing
+-   Configure GPIOA and GPIOD.
+-   Configure SYSCFG and EXTI.
+-   Configure NVIC.
+-   Keep the main application running.
+-   Press B1 and observe LED4.
+
+### Overall architecture:
+
+```text
+
+            User Button B1 — PA0
+                GPIOA input
+                   |
+                   |
+                   v
+                 SYSCFG
+         Routes PA0 to EXTI0
+                   |
+                   |
+                   v
+                  EXTI
+Detects configured edge and generates request
+                   |
+                   |
+                   v
+                  NVIC
+    Manages and delivers interrupt
+                   |
+                   |
+                   v
+         EXTI0_IRQHandler()
+    Executes ISR and controls LED
+                   |
+                   |
+                   v
+          Green LED4 — PD12
+          GPIO Output
+          
+```
