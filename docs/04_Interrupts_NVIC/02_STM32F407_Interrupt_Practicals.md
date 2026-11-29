@@ -483,6 +483,8 @@ Therefore, external interrupts provide a more event-driven approach and avoid un
 
 Basically, Polling requires the CPU to continuously monitor an input pin, whereas external interrupts allow hardware to notify the CPU when a configured event occurs. The CPU then executes an ISR to handle the event and resumes its previous execution. This avoids continuous checking and allows the CPU to perform other tasks.
 
+With an external interrupt, the EXTI hardware detects the configured signal transition and generates an interrupt request. This means the CPU does not need to continuously check PA0.
+
 
 As we did in GPIO Polling, the same foundation is to be done. 
 1. Input : User Button B1 (PA0) and Output : Onboard green LED4 PD12
@@ -517,6 +519,132 @@ For example:
 
 EXTI0 can be connected to PA0 or PB0 or PC0, but not all simultaneously. SYSCFG contains the EXTICR registers, which allow us to select which GPIO port is connected to an EXTI line.
 
+#### SYSCFG : System Configuration Controller: 
+EXTI knows the line number, but it also needs to know which GPIO port should be connected to that line. SYSCFG provides this selection. Think of SYSCFG as a multiplexer: it selects which GPIO port's pin is connected to an EXTI line.
+This selection of port needs to be configured. SYSCFG does not automatically identify the port. SYSCFG is connected to the APB2 bus. Its clock is enabled through RCC_APB2ENR. Bit 14 controls the SYSCFG clock.
+
+// Enable SYSCFG clock
+```c RCC->APB2ENR |= (1U << 14);```
+
+This clock needs to be configured before configuring the SYSCFG registers.
+
+##### Configure SYSCFG_EXTICR – GPIO-to-EXTI Routing:
+SYSCFG has four External Interrupt Configuration Registers:
+-   SYSCFG_EXTICR1
+-   SYSCFG_EXTICR2
+-   SYSCFG_EXTICR3
+-   SYSCFG_EXTICR4
+
+Each register contains four 4-bit fields.
+
+|Register    |EXTI lines handled|
+|-----------|-------------------|
+| EXTICR1 | EXTI0–EXTI3 |
+| EXTICR2 | EXTI4–EXTI7 |
+| EXTICR3 | EXTI8–EXTI11 |
+| EXTICR4 | EXTI12–EXTI15 |
+
+The lower 16 bits of each register contain four port-selection fields. The upper 16 bits are reserved.
+
+#### EXTICR1 register layout:
+EXTICR1 handles EXTI0, EXTI1, EXTI2 and EXTI3.
+
+|Bit positions  | Field | EXTI line |
+|---------------|-------|------------|
+| 3:0 |EXTI0 selection | EXTI0 |
+|7:4 |EXTI1 selection |EXTI1 |
+| 11:8 |EXTI2 selection | EXTI2 |
+| 15:12 | EXTI3 selection |EXTI3 |
+| 31:16 | Reserved |— |
+
+![alt text](../screenshots/SYSCFG_EXTICR1.png)
+
+Each four-bit field identifies the GPIO port to connect to the corresponding EXTI line.
+
+#### GPIO port selection values:
+
+![alt text](../screenshots/SYSCFG_EXTICR1_Port_Selection.png)
+
+**Example: Connect PA0 to EXTI0**
+First, identify the EXTI line, PA0 means GPIO Port A, Pin 0. The pin number is 0, so it uses EXTI0.
+Next, select the register, EXTICR1 handles EXTI0–EXTI3, so use EXTICR1. Then, select the field: EXTI0 occupies bits 3:0.
+Finally, select the port: GPIOC corresponds to 0000. Therefore, bits 3:0 must contain 0000.
+
+```c
+// Connect PA0 to EXTI0
+SYSCFG -> EXTICR1 &= ~(15U << 0);
+```
+#### Configure the Trigger Edge:
+After connecting PA0 to EXTI0, need to configure which signal transition should generate an interrupt. STM32F407 provides two important registers EXTI_RTSR and EXTI_FTSR 
+
+#### EXTI_RTSR – Rising Trigger Selection Register
+
+This register configures rising-edge detection. A rising edge is a transition from LOW (0) to HIGH (1).
+
+|Register field | Function |
+|---------------|----------|
+| TR0 (bit 0) | Rising trigger for EXTI0 |
+| TR1 (bit 1) | Rising trigger for EXTI1 |
+| TR2 (bit 2) | Rising trigger for EXTI2 |
+| TR3 (bit 3) | Rising trigger for EXTI3 |
+
+The reference manual describes the TRx fields as rising-trigger event configuration bits for line x. Therefore, TR0 controls EXTI0, TR1 controls EXTI1, and so on.
+
+#### EXTI_FTSR – Falling Trigger Selection Register :
+This register configures falling-edge detection. A falling edge is a transition from HIGH (1) to LOW (0).
+The corresponding fields are:
+-   FT0 – Falling trigger for EXTI0.
+-   FT1 – Falling trigger for EXTI1.
+-   FT2 – Falling trigger for EXTI2.
+
+Discovery board's user button B1 is connected to PA0 and is active-high. Therefore,
+
+| Button condition | PA0 Signal |
+|---------|----------|
+| Released | LOW (0) |
+| Pressed |  HIGH (1) |
+
+Need an interrupt when the button is pressed. The transition is, LOW (0) -> HIGH (1). Therefore, a rising-edge trigger.
+
+// Enable rising-edge trigger for EXTI0
+EXTI->RTSR |= (1U << 0);
+
+This sets bit 0 (TR0) in EXTI_RTSR. It enables rising-edge detection for EXTI0 without changing the other trigger settings
+
+#### Unmask EXTI0 – EXTI_IMR:
+Configuring the trigger does not by itself enable the interrupt request to proceed. EXTI has an Interrupt Mask Register, EXTI_IMR – Interrupt Mask Register.
+
+The register contains mask bits for individual EXTI lines.
+![alt text](../screenshots/Interrupt_Mask_Register.png)
+
+For EXTI0,
+-   MR0 = 0: Interrupt request is masked.
+-   MR0 = 1: Interrupt request is unmasked.
+
+Need to set bit 0 to 1.
+```c
+// Unmask EXTI0
+EXTI->IMR |= (1U << 0);
+```
+This allows the EXTI0 interrupt request to proceed towards the NVIC. Unmasking EXTI0 does not itself enable the interrupt in the NVIC. These are separate configurations.
+
+#### Pending Register – EXTI_PR:
+EXTI also has a Pending Register, EXTI_PR – Pending Register. When a configured edge is detected, the corresponding pending flag is set. For EXTI0, the pending flag is bit 0 (PR0).
+
+The pending flag indicates that an interrupt event has occurred and is awaiting handling. It is important to distinguish these registers:
+
+|Register | Purpose |
+|---------|---------|
+|EXTI_RTSR | Selects rising-edge detection |
+| EXTI_FTSR | Selects falling-edge detection |
+| EXTI_PR | Records a pending interrupt event |
+| EXTI_IMR | Masks or unmasks the interrupt request |
+
+The pending register does not unmask the interrupt. On STM32F4, pending flags are cleared by writing a 1 to the corresponding bit. This is a write-one-to-clear (W1C) mechanism.
+
+For example, to clear EXTI0's pending flag ```c EXTI->PR = (1U << 0);``` Do not use a normal read-modify-write operation such as EXTI->PR |= (1U << 0) for clearing a W1C flag, because writing back other set flags can clear them too.
+
+We will use the pending flag in the interrupt handler later.
 ### STM32F407 — External Interrupt (EXTI) Project Layout
 
 **Objective:** When the user presses button B1 (PA0), an external interrupt is generated, and the green LED4 (PD12) turns ON.
@@ -624,4 +752,3 @@ Detects configured edge and generates request
           Green LED4 — PD12
           GPIO Output
           
-```
