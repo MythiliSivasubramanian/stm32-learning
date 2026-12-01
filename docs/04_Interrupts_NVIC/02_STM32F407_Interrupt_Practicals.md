@@ -436,6 +436,7 @@ When I pressed B1, Green LED4 turned ON. When I released B1, it turned OFF. This
 The actual STM32CubeIDE project, including the register-level GPIO polling implementation, is available here:
 [STM32F407 GPIO polling project](https://github.com/MythiliSivasubramanian/Projects_STM32/blob/main/Interrupts_NVIC/Polling/STM32F407_GPIO_Polling/Src/main.c)
 
+The actual STM32CUBEIDE project, using an External interrupt is available under (Enabling an External) Interrupt)[https://github.com/MythiliSivasubramanian/Projects_STM32/blob/main/Interrupts_NVIC/External_interrupt/Src/main.c]
 
 ### GPIO Polling to External Interrupts (EXTI):
 
@@ -508,7 +509,9 @@ The STM32F407 has an EXTI controller that can detect configured signal transitio
 - GPIOA configuration tells the MCU that PA0 is an input.
 - SYSCFG configuration connects PA0 to EXTI0. 
 
-The STM32F407 has 16 EXTI lines: EXTI0 to EXTI15. Each EXTI line can be connected to the corresponding pin number from one of the GPIO ports.
+The STM32F407 has 16 EXTI lines associated with GPIO pins, EXTI0 to EXTI15. Each line can be connected to the corresponding pin number from one selected GPIO port. Each EXTI line can be connected to the corresponding pin number from one of the GPIO ports.
+
+There are also EXTI lines for internal interrupt sources, so avoid implying that the entire EXTI controller has only 16 lines.
 
 For example:
 |EXTI line	|Possible GPIO connections|
@@ -527,6 +530,8 @@ This selection of port needs to be configured. SYSCFG does not automatically ide
 ```c RCC->APB2ENR |= (1U << 14);```
 
 This clock needs to be configured before configuring the SYSCFG registers.
+
+![alt text](../screenshots/Rcc_APB2ENR.png)
 
 ##### Configure SYSCFG_EXTICR – GPIO-to-EXTI Routing:
 SYSCFG has four External Interrupt Configuration Registers:
@@ -568,12 +573,16 @@ Each four-bit field identifies the GPIO port to connect to the corresponding EXT
 **Example: Connect PA0 to EXTI0**
 First, identify the EXTI line, PA0 means GPIO Port A, Pin 0. The pin number is 0, so it uses EXTI0.
 Next, select the register, EXTICR1 handles EXTI0–EXTI3, so use EXTICR1. Then, select the field: EXTI0 occupies bits 3:0.
-Finally, select the port: GPIOC corresponds to 0000. Therefore, bits 3:0 must contain 0000.
+Finally, select the port: GPIOA corresponds to 0000. Therefore, bits 3:0 must contain 0000.
 
 ```c
 // Connect PA0 to EXTI0
-SYSCFG -> EXTICR1 &= ~(15U << 0);
+SYSCFG -> EXTICR1 &= ~(15U << 0); // Complier error 
+SYSCFG -> EXTICR[0] &= ~(15U << 0); // CMSIS member is EXTICR[0], although refernce manual calls as EXTICR1.
+
 ```
+The CMSIS member is EXTICR[0], not EXTICR1. The reference manual calls the register EXTICR1, but the STM32F407 CMSIS header represents the four registers as an array.
+
 #### Configure the Trigger Edge:
 After connecting PA0 to EXTI0, need to configure which signal transition should generate an interrupt. STM32F407 provides two important registers EXTI_RTSR and EXTI_FTSR 
 
@@ -611,6 +620,14 @@ EXTI->RTSR |= (1U << 0);
 
 This sets bit 0 (TR0) in EXTI_RTSR. It enables rising-edge detection for EXTI0 without changing the other trigger settings
 
+// Enable falling-edge trigger for EXTI0
+EXTI->FTSR |= (1U << 0);
+
+|Button action	|PA0 transition	|Interrupt	|LED|
+|---------------|----------------|----------|---|
+|Press	|   LOW -> HIGH	|Rising edge	|ON |
+|Release	| HIGH -> LOW	| Falling edge	|OFF |
+
 #### Unmask EXTI0 – EXTI_IMR:
 Configuring the trigger does not by itself enable the interrupt request to proceed. EXTI has an Interrupt Mask Register, EXTI_IMR – Interrupt Mask Register.
 
@@ -645,6 +662,208 @@ The pending register does not unmask the interrupt. On STM32F4, pending flags ar
 For example, to clear EXTI0's pending flag ```c EXTI->PR = (1U << 0);``` Do not use a normal read-modify-write operation such as EXTI->PR |= (1U << 0) for clearing a W1C flag, because writing back other set flags can clear them too.
 
 We will use the pending flag in the interrupt handler later.
+
+####  Introduction to NVIC:
+NVIC stands for Nested Vectored Interrupt Controller, which is not a general peripheral, but a CPU component (Component of Cortex M4 / Core peripheral of Cortex M4 processor). 
+NVIC is required because configuring EXTI alone is not enough to enable the processor's interrupt handling. Think of NVIC as the interrupt manager between the peripherals and the CPU. The STM32 has many possible interrupt sources. NVIC manages which interrupts are enabled, their priorities, and which one the CPU should handle.
+
+##### What EXTI does:
+
+-   Receives the signal from the selected GPIO pin.
+-   Detects the configured edge.
+-   Sets the corresponding pending flag.
+-   If the interrupt is unmasked, sends an interrupt request towards the NVIC.
+
+##### What NVIC does:
+
+-   Receives interrupt requests from peripherals.
+-   Checks whether the interrupt is enabled.
+-   Manages interrupt priority and pending/active states.
+-   Delivers eligible interrupts to the CPU.
+
+##### Why both EXTI_IMR and NVIC is needed:
+They control different stages of the interrupt path. EXTI_IMR - Controls whether the EXTI interrupt request is allowed to proceed. NVIC - Controls whether the processor's interrupt controller has that interrupt enabled and can deliver it to the CPU.
+
+Both must be configured for the intended interrupt to reach the CPU.
+
+|Register	|Purpose|
+|-----------|-------|
+|EXTI_IMR	|Allows the EXTI0 interrupt request to pass through|
+|NVIC enable register	|Allows the CPU's interrupt controller to accept EXTI0|
+
+Both are needed.
+
+#### How to enable EXTI0 in NVIC:
+CMSIS provides a function for this 
+```c 
+
+NVIC_EnableIRQ(EXTI0_IRQn);```
+.
+
+***EXTI0_IRQn :***
+- EXTI0 identifies the interrupt source.
+- IRQn means Interrupt Request Number.
+- It identifies the EXTI0 interrupt in the NVIC.
+
+***NVIC_EnableIRQ():***
+This CMSIS function enables the specified interrupt in the NVIC.
+
+##### Which NVIC register gets modified :
+The NVIC has a register called ***ISER — Interrupt Set-Enable Register.*** Its job is to enable individual interrupts. For STM32F407:
+- EXTI0 has interrupt number 6. EXTI0 has interrupt number 6 from the STM32F407s interrupt vector table. Detailed explanatiopn below screenshots.
+
+- Therefore, NVIC uses bit 6 in NVIC_ISER[0].
+The equivalent register-level operation is ```c NVIC->ISER[0] = (1U << 6);```. ISER has write-one-to-set behaviour: writing 1 enables the corresponding interrupt, and writing 0 leaves its enable state unchanged.
+
+| Part | Meaning |
+|---|---|
+| NVIC | Interrupt controller |
+| ISER | Interrupt Set-Enable Register |
+| [0] | First 32-bit ISER register |
+| 1U << 6 | Sets bit 6 |
+| |= | Sets that bit without changing the others |
+
+So, 
+```c 
+NVIC_EnableIRQ(EXTI0_IRQn);
+``` 
+is the CMSIS helper function that performs the equivalent NVIC enable operation. ISER uses write-one-to-set behaviour. Writing 1 enables the corresponding interrupt; writing 0 leaves its enable state unchanged.
+
+![alt text](../screenshots/Accessing_M4_NVIC_registers_using_CMSIS.png)
+
+![alt text](<../screenshots/Interrupt set-enable register × (NVIC_SERx).png>)
+
+###### What is the interrupt vector table
+The vector table is a table defined by the ARM Cortex-M processor architecture and the STM32 device. It contains the addresses of interrupt handlers and their corresponding exception numbers.
+
+For STM32F407, the external interrupt assignments are documented in the STM32F407 reference manual (RM0090) and the device header file.
+
+![alt text](<../screenshots/EXTIO IROn.png>)
+
+![alt text](<../screenshots/Vector table for STM32F407.png>)
+
+IRQ number 6 is the external interrupt number used by NVIC. It is not the same as the vector table position, because the vector table also contains processor exceptions before external interrupts.
+
+IRQ number and interrupt priority are two completely different things.
+
+For EXTI0:
+- IRQ number = 6
+- Priority = Not necessarily 6!
+The number 6 in the reference manual's position column identifies the interrupt's position in the external interrupt list. It does not mean its priority is 6.
+
+- EXTI0 IRQ number = 6
+- Vector table index = 6 + 16 = 22
+The first 16 vector table entries are reserved for the processor's core exceptions. External interrupts follow them.
+
+#### 1. How is interrupt priority determined?
+The NVIC priority is something we configure.
+
+For example, we could assign:
+Interrupt	Example priority
+EXTI0	2
+EXTI1	1
+EXTI2	3
+
+A lower numerical value means a higher priority. So EXTI1 (priority 1) would have higher priority than EXTI0 (priority 2).
+
+#### 2. Where do we configure priority?
+CMSIS provides,
+```c
+NVIC_SetPriority(EXTI0_IRQn, 2);
+```
+This assigns priority 2 to EXTI0. Behind the scenes, it modifies the NVIC's Interrupt Priority Register (IPR).
+The priority is not automatically inherited from the IRQ number.
+
+#### 3. What about the header file?
+The header file tells us the IRQ number ```c EXTI0_IRQn = 6``` It does not assign the interrupt priority. The priority is configured by our application. 
+
+Suppose we configure:
+```c
+NVIC_SetPriority(EXTI0_IRQn, 3);
+NVIC_SetPriority(EXTI1_IRQn, 1);
+```
+Which interrupt will have higher priority: EXTI0 or EXTI1? EXTI1 has higher priority because its priority value is 1, whereas EXTI0 has priority 3.
+
+Before we configure priority in our project, let's understand how NVIC stores it. NVIC has **Interrupt Priority Registers (NVIC_IPRx).** Each external interrupt has an 8-bit priority field.
+
+However, the STM32F407 implements only 4 priority bits (the upper four bits of each field). This gives us 16 configurable priority levels, from 0 to 15.
+
+![alt text](../screenshots/NVIC_IPRx.png)
+
+Detailed explanation of Setting Priorities in NVIC in a separate document. 
+
+What happens when the CPU receives the interrupt request: the Interrupt Service Routine (ISR). For EXTI0, the handler is named as 
+```c
+void EXTI0_IRQHandler(void)
+{
+}
+```
+#### ISR : Interrupt Service Routine
+It is a function that the CPU executes when it accepts an interrupt. In this project, when the user presses B1 (PA0):
+-   EXTI detects the rising edge.
+-   EXTI sets the pending flag.
+-   The request passes through EXTI_IMR and NVIC.
+-   The CPU executes the below EXTI0 interrupt handler.
+The handler is:
+```c
+void EXTI0_IRQHandler(void)
+{
+    // Code to execute when EXTI0 occurs
+    
+    // Clear EXTI0 pending flag (Write One to Clear)
+    EXTI->PR = (1U << 0);
+
+    // Check current PA0 state
+    if (GPIOA->IDR & (1U << 0))
+    {
+        GPIOD->ODR |= (1U << 12);   // LED ON
+    }
+    else
+    {
+        GPIOD->ODR &= ~(1U << 12);  // LED OFF
+    }
+
+}
+```
+-   The ISR clears the pending flag.
+-   It reads the current state of PA0.
+-   If PA0 is HIGH, it turns ON PD12.
+-   If PA0 is LOW, it turns OFF PD12.
+
+EXTI0_IRQHandler is not a name we freely choose. It must match the name expected by the STM32 startup code and vector table. 
+-   EXTI0 identifies the interrupt source.
+-   IRQHandler identifies the interrupt handler function.
+
+The startup file contains the vector table entry that points to this handler. The startup file and vector table expect a specific function name.
+Here's what happens:
+1. The startup file contains the vector table.
+2. The EXTI0 entry in that table is associated with EXTI0_IRQHandler.
+3. When EXTI0 is accepted, the CPU uses that vector table entry to find the handler.
+4. Our implementation must use the expected name so the linker connects it correctly.
+If we name our function button_pressed(), the startup code won't automatically know that this is the EXTI0 handler. We could technically use a different name if we explicitly connected it through the vector table, but that's not what we're doing.
+
+The ISR name must match the handler name expected by the startup code.
+
+#### What actually happens inside the ISR, particularly why the pending flag needs to be cleared:
+EXTI_PR records that an interrupt event occurred.
+
+When B1 is pressed,
+1. PA0 detects a rising edge.
+2. EXTI sets bit 0 in EXTI_PR.
+3. NVIC accepts the interrupt.
+4. CPU executes EXTI0_IRQHandler(). 
+After the CPU enters the ISR, what happens to the pending flag in EXTI_PR. It does not automatically clear just because the CPU entered the interrupt handler. Hence, it needs to be cleared. For EXTI0, ```c EXTI->PR = (1U << 0);```. We write 1 to clear the pending flag. ***This is called Write One to Clear (W1C).*** If the pending flag remains set, the interrupt can be requested again when the handler returns, potentially causing the CPU to enter the same ISR repeatedly. ie, The CPU returns from the ISR to its normal execution (Thread mode), but if the pending flag is still set, the interrupt can be taken again. So we clear it inside the handler:
+
+```c
+void EXTI0_IRQHandler(void)
+{
+    EXTI->PR = (1U << 0);  // Clear EXTI0 pending flag
+}
+```
+One important detail to remember:
+- Hardware sets the pending flag when the configured edge occurs.
+- Software clears it by writing 1 to the corresponding bit.
+
 ### STM32F407 — External Interrupt (EXTI) Project Layout
 
 **Objective:** When the user presses button B1 (PA0), an external interrupt is generated, and the green LED4 (PD12) turns ON.
@@ -682,6 +901,7 @@ Use the EXTI registers:
 - EXTI_RTSR — Rising trigger selection.
 - EXTI_FTSR — Falling trigger selection.
 For active-high user button, we'll configure the rising edge.
+For button release, configure the falling edge
 
 ##### 4.4 Unmask the interrupt
 Use EXTI_IMR (Interrupt Mask Register).
@@ -722,6 +942,17 @@ The CPU executes this function when EXTI0 is serviced.
 
 ### Overall architecture:
 
+1.  User presses or releases B1 (PA0).
+2.  EXTI detects the configured edge.
+3.  EXTI sets the pending flag in EXTI_PR.
+4.  EXTI_IMR allows the interrupt request to proceed.
+5.  NVIC checks whether EXTI0 is enabled and eligible.
+6.  CPU executes EXTI0_IRQHandler().
+7.  ISR clears the pending flag and checks PA0.
+8.  LED4 (PD12) is turned ON or OFF.
+9.  CPU returns to its previous execution.
+
+
 ```text
 
             User Button B1 — PA0
@@ -751,4 +982,22 @@ Detects configured edge and generates request
                    v
           Green LED4 — PD12
           GPIO Output
-          
+```
+```text
+|Test	|Expected result	|Actual result|
+|-------|-------------------|-------------|
+|Press B1	|LED4 ON	|Working |
+|Release B1	|LED4 OFF	|Working |
+```
+![alt text](../screenshots/PD12_low.jpg)
+
+![alt text](../screenshots/PD12_high.jpg) 
+
+#### Final Project Code : External interrupt
+
+![alt text](<../screenshots/Final Project Code External interrupt_1.png>) 
+
+![alt text](<../screenshots/Final Project Code External interrupt.png>)
+
+The actual STM32CubeIDE project, including the register-level External interrupt implementation, is available here: 
+[Enabling an External Interrupt](https://github.com/MythiliSivasubramanian/Projects_STM32/blob/main/Interrupts_NVIC/External_interrupt/Src/main.c)
