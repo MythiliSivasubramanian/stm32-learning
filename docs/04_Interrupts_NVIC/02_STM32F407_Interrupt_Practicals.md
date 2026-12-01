@@ -1001,3 +1001,155 @@ Detects configured edge and generates request
 
 The actual STM32CubeIDE project, including the register-level External interrupt implementation, is available here: 
 [Enabling an External Interrupt](https://github.com/MythiliSivasubramanian/Projects_STM32/blob/main/Interrupts_NVIC/External_interrupt/Src/main.c)
+
+#### Additional Concepts & Doubts:
+
+#### Interrupt vs Event:
+
+In embedded systems, an interrupt and an event are two different ways hardware can respond to something that happens.
+Let's understand them using the above STM32F407 project.
+
+#### 1. Event:
+An event is a signal that indicates something has happened in the hardware.
+For example:
+- A GPIO pin changes from LOW to HIGH.
+- A timer reaches its configured value.
+- An ADC conversion completes.
+- A peripheral detects a particular condition.
+
+The event tells the hardware that "Something has happened. Take the action associated with this event."
+An event does not necessarily mean the CPU must execute an interrupt handler.
+
+#### 2. Interrupt :
+An interrupt is a request to the CPU for attention.
+When an interrupt occurs:
+-   A peripheral generates an interrupt request.
+-   The NVIC receives the request.
+-   The NVIC checks whether the interrupt is enabled and eligible.
+-   The CPU pauses its current execution.
+-   The CPU executes the corresponding Interrupt Service Routine (ISR).
+-   The CPU returns to its previous execution.
+
+In the above project, this is what happens when the User Button B1 is pressed or released.
+
+|Interrupt	|Event |
+|-----------|------|
+|Requests CPU attention	| Signals that something happened |
+|Can cause the CPU to execute an ISR |	Does not necessarily execute an ISR |
+|Uses the interrupt mechanism and NVIC |	Can be routed to hardware peripherals |
+|CPU gets involved in servicing it	| Hardware can respond without CPU intervention|
+
+Connecting this to above STM32F407 project:
+Above project uses, 
+-   Input: PA0 (User Button B1)
+-   Output: PD12 (Green LED4)
+
+When the Button B1 is pressed, 
+1.   PA0 changes from LOW to HIGH.
+2.  EXTI detects the rising edge.
+
+At this point, EXTI can generate two different types of signals,
+
+```text
+Interrupt path:
+
+                        PA0 rising edge
+                            |
+                            |
+                            v
+                    EXTI interrupt request
+                            |
+                            |
+                            v
+                          NVIC
+                            |
+                            |
+                            v
+                CPU executes EXTI0_IRQHandler()
+
+
+Event path: 
+                    
+                PA0 rising edge
+                     |
+                    |
+                    v
+            EXTI event signal
+                    |
+                    |
+                    v
+Hardware event input, such as the Cortex-M event mechanism.
+
+```
+The event can be used to wake the processor from certain low-power states without executing an ISR. Other hardware event routes can trigger peripheral actions.
+So what does STM32 mean by an EXTI event? This is where the register names become important. The STM32F407 EXTI peripheral has separate configuration registers,
+
+|Register	|Purpose|
+|-----------|-------|
+|RTSR	|Select rising-edge trigger|
+|FTSR	|Select falling-edge trigger|
+|IMR	|Interrupt mask|
+|EMR	|Event mask|
+|PR	|Pending register|
+
+1.  IMR controls whether the EXTI line can generate an interrupt request.
+2.  EMR controls whether the EXTI line can generate an event signal.
+
+These are independent controls. We can enable an interrupt, an event, or both for a configured EXTI line. However, the event signal is not the same thing as the EXTI pending flag. The pending flag is associated with interrupt handling. the event path does not require the CPU to enter an ISR.
+
+#### If EXTI is a perpherial, dont it require its clock to be enabled like GPIO or SYSCFG, before usings its registers? 
+EXTI is a peripheral, but unlike GPIO and SYSCFG, it does not have a separate peripheral clock that needs to be enable.
+
+1. Compare GPIO, SYSCFG and EXTI
+|Peripheral	|Clock enabling required?	|Bus|
+|-----------|---------------------------|---|
+|GPIOA	|Yes|	|AHB1|
+|GPIOD	|Yes|	AHB1|
+|SYSCFG	|Yes	|APB2|
+|EXTI	|No |separate clock enable	APB2 register interface|
+
+In the above projects both in Polling and an external interrupt,
+```c
+// Enable GPIOA clock
+RCC -> AHB1ENR |= (1U << 0);
+
+// Enable GPIOD clock
+RCC -> AHB1ENR |= (1U << 3);
+
+// Enable SYSCFG clock
+RCC -> APB2ENR |= (1U << 14);
+
+But there is no corresponding EXTI clock-enable bit in RCC.
+```
+
+##### 2. Why doesn't EXTI need a separate clock enable?
+The STM32F407 EXTI controller is connected to the processor's interrupt/event system. Its operation is based on hardware signals:
+1. GPIO detects a pin transition.
+2. The EXTI hardware detects the configured edge.
+3. EXTI generates an interrupt request or event signal.
+4. The interrupt request can proceed to NVIC.
+EXTI does not require the same kind of separately enabled peripheral clock as GPIO or SYSCFG.
+
+Its registers are still accessible through the peripheral register interface.
+
+##### 3. Then why the SYSCFG clock needs to be enabled:
+This is an important distinction. ```c RCC->APB2ENR |= (1U << 14); ``` enables the SYSCFG peripheral clock. We need SYSCFG because we configure ```c SYSCFG->EXTICR[0] &= ~(15U << 0);``` This selects which GPIO port is connected to EXTI0. Not every peripheral requires an individual clock-enable operation through RCC. The STM32F407's EXTI controller is one such example. Because, EXTI is a peripheral, but it is not a clock-gated peripheral in the same way as GPIO and SYSCFG.
+
+In STM32F407VG, most peripherals have an individual clock-enable bit in the RCC registers. However, not every hardware block is independently clock-gated.
+
+A peripheral is clock-gated when its clock can be enabled or disabled through a control bit, usually in the RCC. For example, 
+```c RCC -> AHB1ENR |= (1U << 0);``` enables the GPIOA peripheral clock. When its clock is disabled, GPIOA's normal register interface and peripheral operation are unavailable.  The STM32F407 reference manual documents these clock-enable controls in its RCC chapter. Refer RCC chapters under Reference manual of STM32F407VG to understand the list of peripherals connected to various Buses. Some peripherals also have additional kernel or interface clocks, so an RCC enable bit isn't necessarily the only clock configuration they need.
+
+In STM32F407VG, the peripherals can be classified into two groups:
+1. Clock-gated peripherals: Have a dedicated clock-enable bit in an RCC register.
+2. Blocks without a separate RCC clock-enable bit: Do not require  to enable a clock through RCC_xxxENR.
+
+Being a peripheral does not automatically mean it has an individual clock-enable bit.
+
+#### How do you identify whether a peripheral needs clock enabling?
+Here is a useful habit for register-level programming:
+1. Open the STM32F407 reference manual, RM0090.
+2. Go to the RCC chapter.
+3. Look at the peripheral clock-enable registers.
+4. Find the peripheral.
+5. If it has an enable bit, configure that bit before using the peripheral.
