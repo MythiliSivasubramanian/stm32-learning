@@ -178,7 +178,7 @@ Now, for example, GPIOA -> MODER acceesses the register at 0x40020000 + 0x00 = 0
 #### 6.2 Creating the GPIOD pointer
 ```c
 #define GPIOD_BASE_ADDR 0x40020C00U
-#define GPIOD ((GPIOD_TypeDef *)GPIOD_BASE_ADDR)
+#define GPIOD ((GPIO_TypeDef *)GPIOD_BASE_ADDR)
 ```
 Now both pointers use the same structure because all GPIO ports have the same register layout. The volatile qualifier is already applied to every structure member. Therefore, accesses such as GPIOA->IDR are volatile accesses.
 
@@ -383,3 +383,430 @@ This implements GPIO polling without using CMSIS.
 
 ![alt text](<../screenshots/LED ON- Button Pressed.jpg>)
 
+## 11. Introduction to External Interrupts
+
+In the GPIO polling method, the processor continuously checks the input state of the button inside the while(1) loop.
+With an external interrupt, the processor does not need to continuously check the button. Instead, the hardware generates an interrupt request when a configured event occurs on the input pin. The processor temporarily pauses the main program, executes an **Interrupt Service Routine (ISR)**, and then returns to the main program.
+
+### 11.1 Polling vs External Interrupt
+
+**Polling:**
+- The processor continuously checks the input state of the GPIO pin.
+- The processor executes the instructions inside the `while(1)` loop repeatedly.
+- The processor detects the button press by reading the IDR register.
+
+**External Interrupt:**
+- The processor does not need to continuously check the GPIO input.
+- The hardware generates an interrupt request when a configured event occurs on the input pin.
+- The processor executes the corresponding Interrupt Service Routine (ISR).
+- After executing the ISR, the processor resumes the main program.
+
+### 11.2 Understanding EXTI Lines
+
+The STM32F407 provides an External Interrupt/Event Controller (EXTI) to handle external interrupt requests. Each GPIO pin number corresponds to an EXTI line number.
+
+Example:
+
+| GPIO Pin | EXTI Line |
+|---|---|
+| PA0 | EXTI0 |
+| PB1 | EXTI1 |
+| PC5 | EXTI5 |
+| PD12 | EXTI12 |
+ 
+On STM32F407 Discovery board, the user button B1 is connected to PA0. Therefore, w EXTI0  is used to detect the button event. EXTI lines are shared across GPIO ports. For example, PA0, PB0, PC0 and PD0 can all be connected to EXTI0. However, only one port can be selected for a particular EXTI line at a time.
+
+### 11.3 SYSCFG and EXTI Port Selection
+
+The SYSCFG (System Configuration Controller) peripheral is used to select which GPIO port is connected to an EXTI line The SYSCFG peripheral contains External Interrupt Configuration Registers (EXTICR).
+
+For EXTI0, SYSCFG_EXTICR1 is used. The SYSCFG base address is,```c #define SYSCFG_BASE_ADDR  0x40013800U``` The `SYSCFG_EXTICR1` register is located at offset `0x08`.
+
+Therefore,
+
+```text
+SYSCFG_EXTICR1 address = 0x40013800 + 0x08
+                       = 0x40013808
+```
+
+The EXTI0 port selection is controlled by bits [3:0] of SYSCFG_EXTICR1.
+
+| Bit configuration | Selected GPIO Port |
+|---|---|
+| 0000 | GPIOA |
+| 0001 | GPIOB |
+| 0010 | GPIOC |
+| 0011 | GPIOD |
+| 0100 | GPIOE |
+| 0101 | GPIOF |
+| 0110 | GPIOG |
+| 0111 | GPIOH |
+| 1000 | GPIOI |
+
+For this project, GPIOA is selected because the user button B1 is connected to PA0. Therefore, the EXTI0 field must be configured as 0000.
+
+The SYSCFG peripheral is connected to the APB2 bus. Its peripheral clock must be enabled through the RCC APB2 peripheral clock enable register before configuring its registers.
+
+#### 11.4 Enabling the SYSCFG Peripheral Clock
+
+The SYSCFG peripheral is connected to the APB2 bus. Before accessing the SYSCFG registers, its peripheral clock must be enabled using the RCC APB2 peripheral clock enable register (RCC_APB2ENR).
+
+The RCC base address is, ```c #define RCC_BASE_ADDR  0x40023800U``` and the APB2ENR register is located at offset 0x44.
+
+Therefore, 
+```text
+RCC_APB2ENR address = 0x40023800 + 0x44
+                    = 0x40023844
+```
+
+The SYSCFG clock enable bit is bit 14 of RCC_APB2ENR. It can be enabled using,  ```c RCC_APB2ENR |= (1U << 14);```. This sets bit 14 to 1 and enables the SYSCFG peripheral clock. The GPIOA and GPIOD clocks needs to be enabled through RCC_AHB1ENR, just as did in the polling project.
+
+#### 11.5 Understanding the EXTI Registers
+
+The EXTI peripheral handles external interrupt requests. The EXTI base address is, ```c #define EXTI_BASE_ADDR  0x40013C00U ```.  Some important EXTI registers used in this project are,
+
+| Register | Offset | Purpose                              |
+| -------- | ------ | ------------------------------------ |
+| IMR      | `0x00` | Enables or masks interrupt requests  |
+| RTSR     | `0x08` | Configures rising-edge detection     |
+| FTSR     | `0x0C` | Configures falling-edge detection    |
+| PR       | `0x14` | Indicates pending interrupt requests |
+
+**1. Interrupt Mask Register (IMR)**
+
+The IMR register enables or disables interrupt requests from individual EXTI lines. For EXTI0, bit 0 must be set to 1 to enable the interrupt request.
+
+```c
+EXTI_IMR |= (1U << 0);
+```
+
+**2. Rising Trigger Selection Register (RTSR)**
+
+The RTSR register configures EXTI lines to detect rising edges. A rising edge occurs when the input changes from LOW to HIGH. For active-high user button B1, a rising edge occurs when the button is pressed.
+
+```c
+EXTI_RTSR |= (1U << 0);
+```
+
+**3. Falling Trigger Selection Register (FTSR)**
+
+The FTSR register configures EXTI lines to detect falling edges. A falling edge occurs when the input changes from HIGH to LOW. For user button B1, a falling edge occurs when the button is released.
+
+```c
+EXTI_FTSR |= (1U << 0);
+``` It can be both rising and falling edge detection to detect both button press and release events.
+
+**4. Pending Register (PR)**
+
+The PR register indicates whether an interrupt request is pending for an EXTI line. For EXTI0, bit 0 indicates its pending status. The pending flag must be cleared after handling the interrupt. The PR register uses Write One to Clear (W1C) behaviour. Writing 1 to a bit clears its pending flag.
+
+Therefore, clear EXTI0's pending flag using:
+
+```c
+EXTI_PR = (1U << 0);
+```
+Do not use `|=` with this register because it can unintentionally clear other pending flags.
+
+#### 11.6 Understanding NVIC (Nested Vectored Interrupt Controller)
+
+The NVIC is part of the ARM Cortex-M4 processor. It manages interrupts and controls which interrupt requests are allowed to reach the processor. The EXTI peripheral detects the external event and generates an interrupt request. The NVIC manages that interrupt request and allows the processor to execute the corresponding Interrupt Service Routine (ISR).
+
+**Interrupt flow:**
+
+1. A button event occurs on PA0.
+2. EXTI0 detects the configured edge.
+3. EXTI generates an interrupt request.
+4. NVIC receives the interrupt request.
+5. The processor executes EXTI0_IRQHandler().
+6. After the ISR finishes, the processor resumes the main program.
+
+#### 11.6.1 Enabling EXTI0 in NVIC
+
+Each interrupt in the NVIC has an IRQ number.
+
+For STM32F407:
+
+| Interrupt | IRQ Number |
+| --------- | ---------- |
+| EXTI0     | 6          |
+| EXTI1     | 7          |
+| EXTI2     | 8          |
+| EXTI3     | 9          |
+| EXTI4     | 10         |
+
+To enable EXTI0, the NVIC Interrupt Set-Enable Register ISER0 is used, Its address is, ```c #define NVIC_ISER0  ((volatile uint32_t *)0xE000E100U)```.  EXTI0 has IRQ number 6, so we set bit 6, ```c NVIC_ISER0 |= (1U << 6); ``` This enables EXTI0 in the NVIC.
+
+In a project using CMSIS, we would normally use,```c NVIC_EnableIRQ(EXTI0_IRQn); ```. Since the goal is to implement the project without CMSIS,  directly accessing the NVIC register.
+
+#### 11.6.2 Interrupt Handler
+
+When EXTI0 generates an interrupt request and NVIC accepts it, the processor executes the interrupt handler. For EXTI0, the handler name must be:
+
+```c
+void EXTI0_IRQHandler(void)
+{
+    /* Interrupt handling code */
+}
+```
+
+The function name must match the corresponding interrupt handler entry in the startup vector table. STM32CubeIDE generated startup file is kept unchanged. Providing our own implementation of the handler.
+
+Need to enable EXTI0 in both the EXTI peripheral and the NVIC because they perform different functions.
+- EXTI_IMR: Enables the interrupt request from EXTI0 at the peripheral level. It allows EXTI0 to send an interrupt request.
+- NVIC_ISER0: Enables EXTI0 at the processor level. It allows the NVIC to forward the interrupt request to the processor for execution.
+Both must be enabled for the interrupt to reach the processor and execute the ISR.
+
+#### 11.7 Writing the Interrupt Handler (ISR)
+When an interrupt occurs, the processor executes the corresponding Interrupt Service Routine (ISR).
+
+For our project, the interrupt handler is,
+```c
+void EXTI0_IRQHandler(void)
+{
+    /* Check whether EXTI0 generated the interrupt */
+    if (EXTI_PR & (1U << 0))
+    {
+        /* Check if the button is pressed */
+        if (GPIOA->IDR & (1U << 0))
+        {
+            /* Turn ON LED */
+            GPIOD->ODR |= (1U << 12);
+        }
+        else
+        {
+            /* Turn OFF LED */
+            GPIOD->ODR &= ~(1U << 12);
+        }
+
+        /* Clear EXTI0 pending flag */
+        EXTI_PR = (1U << 0);
+    }
+}
+```
+
+1. Check the pending flag: Check bit 0 of EXTI_PR to confirm that EXTI0 has a pending interrupt.
+2. Read the button state: Use GPIOA -> IDR to determine whether PA0 is HIGH or LOW.
+3. Control the LED: If PA0 is HIGH, need to turn ON the LED. Otherwise turn it OFF.
+4. Clear the pending flag: Write 1 to bit 0 of EXTI_PR to clear the interrupt pending flag.
+The pending flag is not automatically cleared when the processor enters the ISR. Need to clear it in the interrupt handler.
+
+Need to use both rising-edge and falling-edge detection so that the LED turns ON when the button is pressed and OFF when it is released, just like polling program.
+
+Need to check EXTI_PR inside the ISR before handling the interrupt. 
+1. Checking EXTI_PR: Confirms that EXTI0 has a pending interrupt request before we handle it.
+2. Clearing EXTI_PR: Removes the pending status so that the same request is not repeatedly serviced.
+The NVIC handles interrupt priority and servicing. The EXTI pending register records the pending status of the external interrupt line. Clearing the pending flag does not mean the processor has finished all interrupt processing; it simply acknowledges that EXTI0's pending event has been handled.
+
+#### 11.8 Complete External Interrupt Configuration
+Below are the complete configuration steps before writing the complete program.
+
+For STM32F407 Discovery project:
+| Step	| Configuration	| Purpose | 
+|-------|---------------|---------| 
+| 1	| Enable GPIOA clock	| Access PA0 | 
+| 2	| Enable GPIOD clock	| Control LED on PD12 | 
+| 3	| Enable SYSCFG clock	| Configure EXTI port selection | 
+| 4	| Configure PA0 as input	| Receive button signal | 
+| 5	| Configure PD12 as output	| Control LED | 
+| 6	| Configure SYSCFG_EXTICR1	| Connect PA0 to EXTI0 | 
+| 7	| Configure EXTI_RTSR	| Detect button press | 
+| 8	| Configure EXTI_FTSR	| Detect button release | 
+| 9	| Configure EXTI_IMR	| Enable EXTI0 interrupt request | 
+| 10 |Enable EXTI0 in NVIC	| Allow interrupt delivery to processor|  
+
+
+After these configurations, the processor can respond to button events through EXTI0_IRQHandler().
+
+#### 11.9 Defining SYSCFG Registers
+For this project,EXTICR1, which is located at offset 0x08 is required. The first three registers are, 
+|Register	|Offset|
+|-----------|------|
+|MEMRMP	|0x00|
+|PMC	|0x04|
+|EXTICR[0]	|0x08|
+
+```c
+typedef struct
+{
+    volatile uint32_t MEMRMP;       // 0x00
+    volatile uint32_t PMC;          // 0x04
+    volatile uint32_t EXTICR[4];    // 0x08 - 0x14
+} SYSCFG_TypeDef;
+```
+
+An array for EXTICR is used because the peripheral has four consecutive External Interrupt Configuration Registers. structure can be mapped to the SYSCFG base address, 
+
+```c
+#define SYSCFG_BASE_ADDR  0x40013800U
+#define SYSCFG  ((SYSCFG_TypeDef *)SYSCFG_BASE_ADDR)
+```
+
+To configure EXTI0 for PA0,  ```c SYSCFG -> EXTICR[0] &= ~(0xFU << 0); ```.This clears bits [3:0], selecting GPIOA (0000).
+
+#### 11.10 Defining EXTI Registers
+The EXTI peripheral base address is, ```c #define EXTI_BASE_ADDR  0x40013C00U```. For this project, the below registers are rerquired, 
+|Register	|Offset|
+|-----------|------|
+|IMR	|0x00|
+|RTSR	|0x08|
+|FTSR	|0x0C|
+|PR	|0x14|
+
+To preserve the correct register offsets,  the unused register positions in the structure must be included.  EMR and SWIER are included in structure even though it is not used because the structure must preserve the actual memory layout of the peripheral registers. If its skipped them, the offsets of RTSR, FTSR and PR would be incorrect.
+```c
+typedef struct
+{
+    volatile uint32_t IMR;       // 0x00
+    volatile uint32_t EMR;       // 0x04
+    volatile uint32_t RTSR;      // 0x08
+    volatile uint32_t FTSR;      // 0x0C
+    volatile uint32_t SWIER;     // 0x10
+    volatile uint32_t PR;        // 0x14
+} EXTI_TypeDef;
+```
+Map the structure to the EXTI base address, ```c #define EXTI  ((EXTI_TypeDef *)EXTI_BASE_ADDR)```. Now the EXTI registers can be accessed using, EXTI -> IMR, EXTI -> RTSR, EXTI -> FTSR, EXTI -> PR etc. 
+
+#### 11.11 Defining NVIC Register Access
+Unlike GPIO, SYSCFG and EXTI, the NVIC is part of the Cortex-M4 processor's System Control Space (SCS).For this project, the Interrupt Set-Enable Register (ISER0) is needed. And its address is ```c #define NVIC_ISER0  (*(volatile uint32_t *)0xE000E100U)```. EXTI0 has IRQ number 6. Therefore, EXTI0 can be enabled using ```c NVIC_ISER0 |= (1U << 6);```. Here, 
+- 0xE000E100 is the address of NVIC ISER0.
+- Bit 6 corresponds to EXTI0.
+- Setting bit 6 enables EXTI0 in the NVIC.
+
+The direct register access is used instead of the CMSIS function NVIC_EnableIRQ().Need not need to define an entire NVIC structure because this project only needs this one register.
+
+#### 11.12 Summary of Register Definitions
+| Peripheral	| Base address / Register address	| Purpose |
+|---------------|-----------------------------------|---------|
+| GPIOA	| 0x40020000	| Read button input |
+| GPIOD	| 0x40020C00	| Control LED |
+| RCC	| 0x40023800	| Enable peripheral clocks |
+| SYSCFG	| 0x40013800	| Select GPIO port for EXTI |
+| EXTI	| 0x40013C00	| Configure and manage external interrupts |
+| NVIC ISER0 |	0xE000E100	| Enable EXTI0 interrupt |
+
+NVIC is part of the ARM Cortex M4 processor, not the STM32 AHB/APB peripheral bus system.
+
+#### 11.13 Complete External Interrupt Program
+The program will behave exactly like our polling project:
+- Button pressed (PA0 HIGH) -> LED ON.
+- Button released (PA0 LOW) -> LED OFF.
+
+**1: Register definitions**
+```c
+/* GPIOA and GPIOD base addresses */
+#define GPIOA_BASE_ADDR  0x40020000U
+#define GPIOD_BASE_ADDR  0x40020C00U
+
+/* RCC AHB1ENR register */
+#define RCC_AHB1ENR      (*(volatile uint32_t *)0x40023830U)
+
+/* SYSCFG base address */
+#define SYSCFG_BASE_ADDR  0x40013800U
+
+/* EXTI base address */
+#define EXTI_BASE_ADDR    0x40013C00U
+
+/* NVIC ISER0 register */
+#define NVIC_ISER0        (*(volatile uint32_t *)0xE000E100U)
+```
+
+**SYSCFG structure:**
+```c
+typedef struct
+{
+    volatile uint32_t MEMRMP;
+    volatile uint32_t PMC;
+    volatile uint32_t EXTICR[4];
+} SYSCFG_TypeDef;
+
+#define SYSCFG  ((SYSCFG_TypeDef *)SYSCFG_BASE_ADDR)
+```
+**EXTI structure:*
+```c
+typedef struct
+{
+    volatile uint32_t IMR;
+    volatile uint32_t EMR;
+    volatile uint32_t RTSR;
+    volatile uint32_t FTSR;
+    volatile uint32_t SWIER;
+    volatile uint32_t PR;
+} EXTI_TypeDef;
+
+#define EXTI  ((EXTI_TypeDef *)EXTI_BASE_ADDR)
+```
+
+**main():**
+```c
+/* Enable GPIOA and GPIOD clocks */
+RCC_AHB1ENR |= (1U << 0);
+RCC_AHB1ENR |= (1U << 3);
+
+/* Enable SYSCFG clock */
+RCC_APB2ENR |= (1U << 14);
+
+(void)RCC_AHB1ENR;
+(void)RCC_APB2ENR;
+
+/* Configure PA0 as input */
+GPIOA->MODER &= ~(3U << 0);
+
+/* Configure PD12 as output */
+GPIOD->MODER &= ~(3U << 24);
+GPIOD->MODER |=  (1U << 24);
+
+```
+
+**3: Configure EXTI0**
+```c
+/* Select GPIOA as the source for EXTI0 */
+SYSCFG->EXTICR[0] &= ~(0xFU << 0);
+
+/* Enable rising-edge detection */
+EXTI->RTSR |= (1U << 0);
+
+/* Enable falling-edge detection */
+EXTI->FTSR |= (1U << 0);
+
+/* Clear any pending EXTI0 interrupt */
+EXTI->PR = (1U << 0);
+
+/* Unmask EXTI0 interrupt */
+EXTI->IMR |= (1U << 0);
+```
+
+**4: Enable EXTI0 in NVIC**
+```c
+/* Enable EXTI0 (IRQ number 6) in NVIC */
+NVIC_ISER0 |= (1U << 6);
+```
+
+**5: Main loop**
+```c
+while (1)
+{
+    /* Processor can perform other tasks here */
+}
+```
+**6:  ISR**
+```c
+void EXTI0_IRQHandler(void)
+{
+    if (EXTI->PR & (1U << 0))
+    {
+        if (GPIOA->IDR & (1U << 0))
+        {
+            /* Button pressed: Turn ON LED */
+            GPIOD->ODR |= (1U << 12);
+        }
+        else
+        {
+            /* Button released: Turn OFF LED */
+            GPIOD->ODR &= ~(1U << 12);
+        }
+
+        /* Clear EXTI0 pending flag */
+        EXTI->PR = (1U << 0);
+    }
+}
+```
