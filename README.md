@@ -15,6 +15,7 @@ I want to understand what the code is doing and how it interacts with the hardwa
 - STM32 architecture and memory
 - GPIO and pin control
 - GPIO input and button handling
+- System clock configuration (HSI, HSE, PLL and RCC)
 - Timers and interrupts
 - External interrupts (EXTI)
 - SYSCFG and NVIC
