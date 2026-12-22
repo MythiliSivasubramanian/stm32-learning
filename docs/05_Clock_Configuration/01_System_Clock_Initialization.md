@@ -259,3 +259,129 @@ These limits matter because the PLL cannot generate just any arbitrary frequency
 
 That's the reason VCO exists in this calculation.
 
+#### PLL Calculation Examples:
+**Example 1**
+Input : HSE = 8 MHz, Required SYSCLK = 80 MHz
+
+**Step 1: Choose VCO input**
+VCO input = 2 MHz
+
+**2:  Calculate PLLM**
+PLLM = 8 / 2 = 4
+
+**3: Choose PLLP**
+PLLP = 4
+
+**4: Calculate VCO output**
+VCO output = 80 × 4 = 320 MHz
+
+**5: Calculate PLLN**
+PLLN = 320 / 2 = 160
+
+**Final values:**
+
+| Parameter | Value | 
+|-----------|-------| 
+| HSE       | 8 MHz | 
+| PLLM      | 4     | 
+| VCO input | 2 MHz | 
+| PLLN      | 160   | 
+| VCO output| 320 MHz | 
+| PLLP      | 4     | 
+| PLL output / SYSCLK | 80 MHz | 
+
+**Example 2** 
+HSE = 16 MHz, Required SYSCLK = 100 MHz
+
+**1: Choose VCO input**
+VCO input = 2 MHz
+
+**2: Calculate PLLM**
+PLLM = 16 / 2 = 8
+
+**3: Choose PLLP**
+PLLP = 2
+
+**4: Calculate VCO output**
+VCO output = 100 × 2 = 200 MHz
+
+**5: Calculate PLLN**
+PLLN = 200 / 2 = 100
+
+**Final values:**
+
+| Parameter | Value  | 
+|-----------|--------| 
+| HSE       | 16 MHz | 
+| PLLM      |  8     | 
+| VCO input | 2 MHz  | 
+| PLLN      |  100   | 
+| VCO output| 200 MHz| 
+| PLLP      | 2      | 
+| PLL output / SYSCLK | 100 MHz | 
+
+**Example 3**
+HSE = 25 MHz, Required SYSCLK = 168 MHz
+
+**1: Choose VCO input**
+VCO input = 1 MHz
+
+**2: Calculate PLLM**
+PLLM = 25 / 1 = 25
+
+**3: Choose PLLP**
+PLLP = 2
+
+**4: Calculate VCO output**
+VCO output = 168 × 2 = 336 MHz
+
+**5: Calculate PLLN**
+PLLN = 336 / 1 = 336
+
+**Final values:**
+
+| Parameter   | Value | 
+|-------------|-------| 
+| HSE         | 25 MHz| 
+| PLLM        | 25    | 
+| VCO input   | 1 MHz | 
+| PLLN        | 336   | 
+| VCO output  | 336 MHz| 
+| PLLP        | 2      | 
+| PLL output / SYSCLK | 168 MHz | 
+
+**Example 4**
+HSE = 12 MHz, Required SYSCLK = 72 MHz
+
+| Parameter | Calculation | Value | 
+|-----------|-------------|-------| 
+| PLLM      | 12 / 2      | 6     | 
+| VCO input | 12 / 6      | 2 MHz | 
+| PLLP      | Selected divider     | 4 | 
+| VCO output| 72 × 4      | 288 MHz | 
+| PLLN      | 288 / 2      | 144   | 
+| PLL output| 288 / 4       | 72 MHz | 
+
+**Example 5**
+HSE = 16 MHz, Required SYSCLK = 84 MHz
+
+| Parameter | Calculation | Value | 
+|-----------|-------------|-------| 
+| PLLM      | 16 / 2      | 8     | 
+| VCO input | 16 / 8      | 2 MHz | 
+| PLLP      | Selected divider | 4 | 
+| VCO output | 84 × 4       | 336 MHz | 
+| PLLN       | 336 / 2      | 168  | 
+| PLL output | 336 / 4      | 84 MHz | 
+
+**Example 6**
+HSE = 25 MHz, Required SYSCLK = 96 MHz
+
+| Parameter | Calculation | Value | 
+|-----------|-------------|-------| 
+| PLLM      | 25 / 1      | 25    | 
+| VCO input | 25 / 25     | 1 MHz | 
+| PLLP      | Selected divider | 2 | 
+| VCO output| 96 × 2      | 192 MHz | 
+| PLLN      | 192 / 1     | 192    | 
+| PLL output| 192 / 2     | 96 MHz | 
