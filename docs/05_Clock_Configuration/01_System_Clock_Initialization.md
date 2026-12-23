@@ -385,3 +385,94 @@ HSE = 25 MHz, Required SYSCLK = 96 MHz
 | VCO output| 96 × 2      | 192 MHz | 
 | PLLN      | 192 / 1     | 192    | 
 | PLL output| 192 / 2     | 96 MHz | 
+
+#### RCC (Reset and Clock Control) registers:
+
+Moving from understanding clock calcu lations to configuring the actual STM32F407 hardware using registers. RCC stands for Reset and Clock Control. It is a peripheral inside the STM32F407 that manages the device's clock system.
+
+RCC is responsible for:
+- Enabling and disabling clock sources such as HSI, HSE and PLL.
+- Configuring PLL parameters.
+- Selecting the system clock source.
+- Configuring clock prescalers.
+- Enabling peripheral clocks.
+
+**Clock configuration as a sequence:**
+1. Enable the required clock source.
+2. Wait until that clock source is ready.
+3. Configure the PLL parameters.
+4. Enable the PLL.
+5. Wait until the PLL is ready.
+6. Select PLL as the system clock.
+
+#### RCC_CR : RCC Clock Control Register:
+Its purpose is to control the main clock sources, including HSI, HSE and PLL.
+
+![alt text](<../screenshots/RCC clock control register (RCC_CR).png>)
+
+Some important bits are:
+| Bit	| Name	  | Purpose     | 
+|------|--------|-------------| 
+| 0	| HSION  | Enable HSI  | 
+| 1	| HSIRDY | HSI ready status | 
+| 16	| HSEON  | Enable HSE | 
+| 17	| HSERDY | HSE ready status | 
+| 24	| PLLON  | Enable PLL | 
+| 25	| PLLRDY | PLL ready status | 
+
+**Enabling a clock and checking whether it is ready are two different things.**  Example,
+- Set HSEON to enable HSE.
+- Wait until HSERDY becomes 1.
+This distinction is essential in clock initialization.
+
+```c RCC->CR |= (1U << 16);```  Bit 16 (HSEON) = 1 -> Requests HSE to turn onby setting the bit 16 to 1. However this doesnt gurantee that this clock is stable and ready to use. Need to wait until the bit 17 of RCC_CR is 1. 
+
+- Bit 17 (HSERDY) = 1 -> Indicates HSE is ready. To wait until HSE is ready, the below snippet can be used,
+```c
+while (!(RCC->CR & (1U << 17)))
+{
+    // Wait until HSE is ready
+}
+```
+In above snippet, ! is used because,
+- While bit 17 is 0, the condition is true, so the loop continues.
+- When bit 17 becomes 1, the condition becomes false, so the loop exits.
+
+### RCC_CR and HSI:
+After MCU reset, HSI is already enabled and selected as the default system clock on STM32F407. And later, when HSI needs to be used, the respective clock source bit 0 needs to be enabled and bit 1 indicates the readiness of the clock.
+```c RCC -> CR |= (1U << 0): ``` sets / enables the bit 0 of RCC_CR. To wait until HSI is ready, the below snippet can be used,
+```c
+while(!(RCC->CR & (1U << 1)))
+{
+       // Wait until HSI is ready
+}
+```
+
+#### RCC_PLLCFGR :
+Its the PLL Configuration Register. It contains the configuration fields for,
+- PLLM – Input clock divider.
+- PLLN – VCO multiplier.
+- PLLP – PLL output divider.
+- PLLSRC – Selects HSI or HSE as the PLL input source.
+
+1.     RCC_CR -> Enables the PLL.
+2.     RCC_PLLCFGR -> Configures the PLL parameters.
+
+Example:
+To configure PLLM = 8, need to configure the respective bits of RCC-> RLLCFGR. RCC_CR is used to enable/disable clock sources and and indicates its readiness. PLLCFGR register is used to configure the PLL parameters if PLL is enabled in RCC_CR. 
+RCC_CR does not select the system clock source, it enables/disables clock sources and indicates their readiness. The actual system clock selection is done using RCC_CFGR.
+
+| Register	| Purpose                                            | 
+|-------------|----------------------------------------------------| 
+| RCC_CR	| Enable clock sources and check readiness           |   
+| RCC_PLLCFGR	| Configure PLL parameters (PLLM, PLLN, PLLP, PLLSRC)| 
+| RCC_CFGR	| Select SYSCLK source and configure clock prescalers| 
+
+![alt text](<../screenshots/RCC PLL configuration register (RCC_PLLCFGR).png>)
+
+In RCC_PLLCFGR, PLLM occupies bits [5:0]. Inorder to configure PLLM = 8,
+
+```c
+RCC->PLLCFGR &= ~(0x3FU);
+RCC->PLLCFGR |= 8U;
+```
