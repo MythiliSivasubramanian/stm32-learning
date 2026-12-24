@@ -476,3 +476,19 @@ In RCC_PLLCFGR, PLLM occupies bits [5:0]. Inorder to configure PLLM = 8,
 RCC->PLLCFGR &= ~(0x3FU);
 RCC->PLLCFGR |= 8U;
 ```
+Bits [5:0] must be cleared before writing the new PLLM value like simply using RCC->PLLCFGR |= 8U; PLLM occupies bits [5:0] in RCC_PLLCFGR. Suppose those bits currently contain, 101101 but PLLM needs to be 8 (binary 001000). Cannot use simply |= 8U, because OR does not clear existing bits. For example,
+```text
+  101101
+| 001000
+--------
+  101101
+```
+
+The result is not 001000. Therefore, need to first clear the six PLLM bits and then write the new value.
+**0x3FU:** Hexadecimal 0x3F in binary is, 0x3F = 0011 1111. For six PLLM bits, we can represent it as, 00111111. The ~ operator is the bitwise NOT operator. It flips every bit,
+```text
+  00111111
+~ --------
+  11000000
+  ```
+So, ~(0x3FU) creates a mask with zeros in bits [5:0] and ones in the other bits. When its done AND, this mask with the register, bits [5:0] become zero, while all other bits remain unchanged. The number 8 in binary is 8 = 001000. The U suffix simply tells the compiler that 8 is an unsigned integer. It doesn't change the binary value.
