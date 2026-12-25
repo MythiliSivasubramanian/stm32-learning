@@ -492,3 +492,349 @@ The result is not 001000. Therefore, need to first clear the six PLLM bits and t
   11000000
   ```
 So, ~(0x3FU) creates a mask with zeros in bits [5:0] and ones in the other bits. When its done AND, this mask with the register, bits [5:0] become zero, while all other bits remain unchanged. The number 8 in binary is 8 = 001000. The U suffix simply tells the compiler that 8 is an unsigned integer. It doesn't change the binary value.
+
+##### Configuring PLLN
+
+![alt text](<../screenshots/RCC PLL configuration register (RCC_PLLCFGR).png>)
+![alt text](../screenshots/PLLN_bits.png)
+
+In RCC_PLLCFGR, the PLLN field occupies bits [14:6] (9 bits).
+For example, if we need to configure PLLN = 168, (in binary 010101000) need to place this value starting at bit 6. 
+```c
+RCC -> PLLCFGR &= ~(0x1FFU << 6);
+RCC -> PLLCFGR |= (168U << 6);
+```
+
+1. 0x1FFU creates a 9-bit mask.
+2. << 6 shifts that mask into bits [14:6].
+3. ~ inverts the mask.
+4. &= clears only the PLLN field.
+5. 168U << 6 positions the new PLLN value correctly. The shift determines where the value is placed inside the register. 168U -> starts at bit 0, overlapping the PLLM field. 168U << 1 -> starts at bit 1, still overlapping PLLM. 168U << 6 -> starts at bit 6, correctly positioning the value in PLLN [14:6].
+6. |= writes the new value.
+
+Thus preserving PLLM and other bits.
+
+##### Configuring PLLP:
+
+PLLP occupies bits [17:16] in RCC_PLLCFGR.
+
+![alt text](<../screenshots/PLLP bits.png>)
+
+Here the register doesn't store the actual divider directly. It stores an encoded value. For example, to configure PLLP = 4, 
+```c
+RCC -> PLLCFGR &= ~(3U << 16);
+RCC -> PLLCFGR |= (1U << 16);
+```
+
+- Clear bits [17:16].
+- Write 01 into bits [17:16].
+- This selects a division factor of 4.
+
+##### PLLSRC – Selecting the PLL input clock:
+In RCC_PLLCFGR, bit 22 is PLLSRC.
+It selects the clock source supplied to the PLL.
+
+| PLLSRC bit	Input clock
+|-------------|------------| 
+| 0	| HSI (16 MHz)| 
+| 1	| HSE| 
+
+Example, to select HSE as PLL Source,
+
+```c
+RCC -> PLLCFGR |= (1U << 22);
+```
+To select HSI as PLL Source,
+
+```c
+RCC -> PLLCFGR &= ~(1U << 22);
+```
+
+**Summary:**
+
+| Field	| Register bits	| Purpose| 
+|-------------|--------------------|--------| 
+| PLLM	| [5:0]	| Input clock divider| 
+| PLLN	| [14:6]	| VCO multiplier| 
+| PLLP	| [17:16]	| PLL output divider| 
+| PLLSRC	| [22]	| Selects HSI or HSE| 
+
+**The PLL parameters must be configured before PLL is enabled as Input source.  If we enable PLL before configuring the PLL parameters, then the existing / old PLL parameters will be used and it may be inaccurate from the desired frequency. Additionally, on STM32F407, the PLL configuration registers cannot be modified while the PLL is enabled (PLLON = 1). Need to disable it and wait until PLLRDY = 0 before changing its configuration.
+
+So the sequence is,
+1. Disable PLL (PLLON = 0).
+2. Wait until PLL is disabled (PLLRDY = 0).
+3. Configure PLLM, PLLN, PLLP and PLLSRC.
+4. Enable PLL (PLLON = 1).
+5. Wait until PLL is ready (PLLRDY = 1).
+
+##### Complete clock initialization sequence:
+
+Before writing code, need to understand one more important concept - RCC_CFGR – Clock Configuration Register.
+
+- RCC_CR controls clock enable and readiness.
+- RCC_PLLCFGR configures PLL parameters.
+- RCC_CFGR selects the system clock source.
+
+In RCC_CFGR, bits [1:0] are called SW (System Clock Switch).
+
+![alt text](<../screenshots/RCC_CFGR bits.png>) ![alt text](../screenshots/RCC_CFGR.png)
+
+| SW bits	Selected SYSCLK | 
+|--------|----------------| 
+| 00	| HSI| 
+| 01	| HSE| 
+| 10	| PLL| 
+| 11	| Reserved| 
+
+Enabling the PLL does not automatically select it as SYSCLK. There are two separate operations, 
+1. Enable PLL and wait for PLLRDY = 1.
+2. Select PLL as SYSCLK by setting SW[1:0] = 10 in RCC_CFGR.
+
+SW is the requested clock source, while SWS (bits [3:2]) indicates the clock source actually selected by the hardware.
+
+| Field	Bits | Purpose                               | 
+|-----------|----------------------------------------| 
+| SW	[1:0]	| Requests the system clock source       |
+| SWS	[3:2]	| Reports the actual system clock source | 
+
+For PLL,
+- SW = 10 -> Request PLL.
+- SWS = 10 -> Hardware confirms PLL is being used.
+
+1. SW – System Clock Switch (bits [1:0])
+SW is a control field. We write to it to request which clock source should become SYSCLK. For example,
+```c
+RCC -> CFGR &= ~(3U << 0);  // Clears SW[1:0]
+RCC -> CFGR |=  (2U << 0);  // Selects PLL
+```
+This tells the hardware, that PLL should be the system clock.
+
+2. SWS – System Clock Switch Status (bits [3:2])
+SWS is a status field. We read it to find out which clock source the hardware is actually using. We do not write to SWS. Hardware updates it.
+
+| SWS [3:2] | 	Actual SYSCLK| 
+|-----------|----------------| 
+| 00	| HSI
+| 01	| HSE
+| 10	| PLL
+| 11	| Reserved
+
+To check whether the switch to PLL has completed,
+```c
+while ((RCC -> CFGR & (3U << 2)) != (2U << 2))
+{
+    // Wait until PLL is selected as SYSCLK
+}
+```
+- SW  -> Write (request).
+- SWS -> Read (confirmation).
+
+**When do we use SW and SWS in RCC_CFGR:**
+During clock initialization:
+1. Configure and enable PLL.
+2. Wait for PLLRDY = 1.
+3. Write 10 into SW[1:0].
+4. Read SWS[3:2] until it becomes 10.
+5. Continue with the rest of the initialization.
+
+Example,
+Suppose when SW is set as SW = 10 (PLL), but SWS still reads 00. Then it means that the processor is actually using HSI as SYSCLK. So, the processor is still running on HSI. The clock switch has not completed yet. Hence, We poll SWS until it reports 10,
+
+```c
+while ((RCC -> CFGR & (3U << 2)) != (2U << 2)) 
+{
+    // Wait until PLL becomes SYSCLK
+}
+```
+
+##### AHB and APB prescalers:
+Once SYSCLK is selected, it can be divided to generate clocks for different parts of the microcontroller. For example, If SYSCLK is 168 MHz, should the AHB bus must also run at 168 MHz, or can its frequency be different? The AHB bus frequency can be lower than or equal to SYSCLK, but it cannot be higher than SYSCLK.
+
+On the STM32F407,
+- SYSCLK is the system clock.
+- AHB prescaler (HPRE) divides SYSCLK to generate HCLK.
+- HCLK is the clock supplied to the AHB bus and core.
+
+For example, if SYSCLK = 168 MHz,
+
+###### Prescaler:
+A prescaler is a circuit that divides the frequency of a clock signal. Think of it as a frequency divider. For example, imagine a clock running at 100 MHz. If a prescaler is set to divide it by 2, then 100 / 2 = 50 MHz. Then the resulting clock runs at 50 MHz. That's all a prescaler does - it divides the clock frequency. But why is is needed in Embedded / STM32? Because, different parts of a microcontroller have different maximum operating frequencies. For example,
+- The processor core can operate at a high frequency.
+- Some buses and peripherals have lower maximum frequency limits. 
+Hence maximum system clock frequency to cannot be provided to everything. Prescalers are used to reduce the frequency where neccessary.
+
+Example: If the input clock is 120 MHz and if we dont require AHB bus to operate at 120 MHz, but with lower frequency of 30MHz, then the prescaler is 4. Because 120 / 4 = 30 MHz, which is the output frequency for the AHB bus.
+
+More on prescaler configuration later.
+
+#### How the clocks are connected:
+```c
+
+              Clock sources
+                HSI / HSE
+                    |
+                    |
+                    v
+            PLL (optional)
+      Generates a different frequency
+                    |
+                    |
+                    v
+                 SYSCLK
+                System clock
+                    |
+                    |
+                    v                   
+            AHB prescaler
+                    |
+                    |
+                    v
+                  HCLK
+
+```
+So far, 
+1. HSI or HSE can provide the clock source.
+2. PLL can be used to generate a higher or different frequency.
+3. One selected clock becomes SYSCLK.
+4. The AHB prescaler divides SYSCLK to produce HCLK.
+
+#### HCLK:
+HCLK stands for AHB clock. AHB stands for Advanced High-performance Bus. Assume HCLK as the clock that drives the AHB bus and the processor's clock domain. The AHB bus connects the processor and various high-speed parts of the microcontroller to memory and peripherals.
+
+```text
+            SYSCLK
+HCLK = -----------------
+           AHB Prescaler
+```
+
+Example, Suppose, if  SYSCLK = 168 MHz and AHB prescaler = 2, then HCLK = 168 / 2 = 84 MHz. So the processor's clock domain and AHB bus receive an 84 MHz clock. 
+
+SYSCLK is the selected system clock source; HCLK is the clock after the AHB prescaler.
+
+#### APB1 and APB2 clocks:
+
+STM32F407 has two peripheral buses:
+- APB1 – Advanced Peripheral Bus 1.
+- APB2 – Advanced Peripheral Bus 2.
+These buses connect different peripherals to the microcontroller.
+
+Their clock frequencies are:
+- PCLK1 = APB1 clock
+- PCLK2 = APB2 clock
+
+Both are derived from HCLK using their own prescalers.
+```text
+                              HCLK
+                                |
+                                |
+                                v
+
+APB1 prescaler                                  APB2 prescaler
+Divides HCLK                                      Divides HCLK
+    |                                                 |
+    |                                                 |
+    v                                                 v
+  PCLK1                                             PCLK2
+  
+```
+For STM32F407VG,
+- APB1 maximum frequency = 42 MHz.
+- APB2 maximum frequency = 84 MHz.
+
+This is why sometimes APB prescalers  are required even when HCLK is running at 168 MHz.
+
+
+```text
+                            HSE -> PLL
+                             168 MHz
+                                |
+                                |
+                                v
+                          SYSCLK = 168 MHz
+                                |
+                                |
+                                v
+                        AHB prescaler ÷ 1
+                                |
+                                |
+                                v
+                        HCLK = 168 MHz
+                                |
+                                |
+                                v
+APB1 ÷ 4                                          APB2 ÷ 2
+  |                                                 |
+  |                                                 |
+  v                                                 v
+PCLK1                                             PCLK2
+42 MHz                                            84 MHz
+
+```
+The APB1 and APB2 prescalers are configured in RCC_CFGR, just like the AHB prescaler.
+- HPRE: AHB prescaler — bits [7:4].
+- PPRE1: APB1 prescaler — bits [12:10].
+- PPRE2: APB2 prescaler — bits [15:13].
+
+##### Working of Clocks inside MCU
+
+Understanding how these clocks work inside the microcontroller. Basically, a clock is a periodic electrical signal that continuously switches between LOW and HIGH.
+
+Each transition provides timing information to digital circuits. For example, the processor uses clock cycles to coordinate operations such as,
+- Fetching instructions.
+- Executing instructions.
+- Moving data.
+- Communicating with other internal components.
+Without a clock, these synchronous operations would not have a common timing reference. Now, what happens when a clock is configured for example as, 
+- HSE = 8 MHz
+- PLL output = 168 MHz
+- SYSCLK source = PLL
+
+The PLL generates a 168 MHz clock signal. When we select PLL as SYSCLK, we are telling the STM32 clock circuitry to Use this 168 MHz signal as the system clock. The clock signal is then distributed through the internal clock tree.
+
+But why do we dervie HCLK from SYSCLK? Its because, the processor core and AHB bus need a clock. The AHB prescaler determines the frequency supplied to this clock domain. Why should we dervie PCKL1 and PCKL2? Now consider peripherals such as USART, SPI, I2C, Timers. These peripherals are connected to different internal buses.
+
+STM32F407 has two APB bus domains:
+- APB1
+- APB2
+Their clocks are derived from HCLK through separate prescalers. For example:
+
+| Clock	 | Frequency | 
+|--------|-----------| 
+| SYSCLK | 	168 MHz  | 
+| HCLK	 | 168 MHz   | 
+| PCLK1	 | 42 MHz    | 
+| PCLK2	 | 84 MHz    | 
+
+This means peripherals on APB1 receive their bus clock at 42 MHz, while peripherals on APB2 receive theirs at 84 MHz.A peripheral's bus clock is used for its register interface and internal timing. Some peripherals have additional clock sources or clock generation rules later. 
+
+**APB prescalers divide HCLK, not SYSCLK directly.**
+Example:
+Suppose, if configured as below, 
+- SYSCLK = 168 MHz
+- AHB prescaler = 2
+- APB1 prescaler = 2
+- APB2 prescaler = 4
+then 1. HCLK, PCLK1, PCLK2  are calculated as, 
+```text
+          SYSCLK                168
+HCLK  = --------------    =  ------------ = 84 MHz
+        AHB Prescaler           2
+        
+        
+              HCLK              84
+PCLK1  = --------------   = -----------  = 42 MHz
+          APB1 prescaler        2
+          
+          
+              HCLK              84
+PCLK2  = --------------   = -----------  = 21 MHz
+          APB2 prescaler        4
+
+APB prescalers divide HCLK, not SYSCLK directly. 
+```
+
+Assume HCLK as the clock distributed to the processor and AHB domain. APB1 and APB2 receive derived, slower clock signals for their respective peripheral bus domains. 
+
+The prescalers don't make the original SYSCLK slower. They generate slower clock signals from it, so different parts of the microcontroller can operate at suitable frequencies.
+
