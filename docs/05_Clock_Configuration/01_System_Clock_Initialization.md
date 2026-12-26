@@ -838,3 +838,72 @@ Assume HCLK as the clock distributed to the processor and AHB domain. APB1 and A
 
 The prescalers don't make the original SYSCLK slower. They generate slower clock signals from it, so different parts of the microcontroller can operate at suitable frequencies.
 
+#### Peripheral Clock Enable using RCC:
+
+Why is it required to enable the GPIOA clock through RCC before configuring GPIOA registers? Peripherals don't necessarily have completely independent clock sources. They receive their clocks through the microcontroller's clock distribution system, via buses such as AHB1, APB1 and APB2. For example, GPIOA is connected to the AHB1 bus.
+
+```text
+              GPIOA clock path
+
+                  SYSCLK
+                    |
+                    |
+                    v
+              AHB prescaler
+                  HCLK
+                    |
+                    |
+                    v
+                AHB1 bus
+                    |
+                    |
+                    v
+RCC AHB1 peripheral clock enable
+    
+        GPIOA receives its clock
+        
+```
+RCC_AHB1ENR actually controls the clock supply to individual AHB1 peripherals. For example, RCC -> AHB1ENR |= (1U << 0); sets bit 0, GPIOAEN, enabling the GPIOA clock. It does not change the HCLK frequency. It enables or disables the clock supplied to GPIOA.
+
+Suppose if GPIOA and GPIOC clocks needs to be enabled simultaneously, then
+```c
+RCC -> AHB1ENR |= (5U); 
+
+or more explicitly as  
+
+RCC -> AHB1ENR |= (1U << 0) | (1U << 2);
+```
+
+Enabling the clocks of GPIOA, GPIOB, GPIOC simultaneously as,
+```c
+RCC -> AHB1ENR |= (7U);
+
+or
+
+RCC -> AHB1ENR |= (1U << 2) | (1U << 1) | (1U << 0);
+```
+
+But what happens when a peripheral clock is disabled? For example, ```c RCC -> AHB1ENR &= ~(1U << 0);``` disables the clock of GPIOA. When the  peripheral clock is disabled, even if its MODE register is configured, it wont work as expected. When the GPIOA clock is disabled, its peripheral interface is not clocked normally. Consequently, cannot rely on GPIOA register accesses or configuration to work as intended.
+
+Some of the RCC peripheral clock enable registers:
+
+| RCC register	| Bus	| Examples| 
+|---------------|-----|---------| 
+| AHB1ENR	| AHB1	| GPIOA, GPIOB, GPIOC| 
+| APB1ENR	| APB1	| USART2, I2C1, SPI2| 
+| APB2ENR	| APB2	| USART1, SPI1, TIM1| 
+
+#### Peripheral clock gating and power consumption:
+
+Clock gating means controlling whether a clock signal is supplied to a particular peripheral. For example, consider STM32F407 and its GPIOA peripheral. GPIOA receives its clock through the AHB1 bus. The RCC peripheral clock enable register controls whether the clock is supplied to GPIOA. ```c RCC->AHB1ENR |= (1U << 0);  // Enable GPIOA clock ```
+When bit 0 (GPIOAEN) is set, the GPIOA clock is enabled. ```c RCC->AHB1ENR &= ~(1U << 0); // Disable GPIOA clock```The clock supply to GPIOA is gated off.
+
+But why is clock gating necessary? Assuming an application uses GPIOA, USART1, SPI1 and I2C1. But later its found that the application never uses I2C1. If the I2C1 peripheral clock left enabled unnecessarily, its clocked circuitry may continue consuming dynamic power even though the application isn't using it. Hence the respective clock can be disabled. The benefit is reduced dynamic power consumption.
+
+| Operation	| Result | 
+|-----------|--------------| 
+| Disable peripheral clock	| Stops the clock supplied to that peripheral | 
+| Disable system clock	| Changes or stops the system's main clock, depending on configuration | 
+| Enter low-power mode	| Puts the MCU into a reduced-power operating state| 
+
+Clock gating is one technique used to reduce power consumption. It is not the same as putting the entire microcontroller into sleep mode.
