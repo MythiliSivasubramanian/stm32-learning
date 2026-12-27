@@ -1025,3 +1025,50 @@ f_counter = -------------   = 1 MHz
 ```
 So the timer counter increments once every microsecond.
 
+**Why another prescaler (Timer PSC) is required?**
+
+Assuming that a timer receives an 84 MHz clock. That means its counter could increment 84 million times per second if no timer prescaling is applied. But suppose we want the counter to increment once every microsecond. Do we really need it to count 84 million times per second? No! Hence, can configure the timer prescaler to slow down the counter.
+
+**Example:**
+```text
+Timer clock = 84 MHz
+
+                      84 MHz timer input clock
+                                  |
+                                  |
+                                  v                  
+                      TIMx_PSC = 83 (divide by 84)
+
+                        1 MHz counter clock
+
+        The counter now increments once every 1 microsecond.
+```
+The formula is
+```text
+
+                f_timer
+f_counter = -------------
+                PSC + 1
+```
+
+But how is the Timer prescaler choosen? We can choose it based on the timing requirement of our application. For example,
+
+| Requirement | Desired counter frequency | 
+|-------------|---------------------------| 
+| Increment every 1 second	| 1 Hz | 
+| Increment every 1 millisecond	| 1 kHz| 
+| Increment every 1 microsecond	| 1 MHz | 
+
+
+Suppose our timer input clock is 84 MHz and we want a 1 MHz counter frequency.
+```text
+        84 MHz
+PSC = ----------  - 1
+        1 MHz
+        
+        
+PSC = 83
+
+```
+We write 83 into the timers PSC register.
+
