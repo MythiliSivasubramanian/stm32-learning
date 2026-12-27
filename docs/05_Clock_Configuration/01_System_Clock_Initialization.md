@@ -907,3 +907,89 @@ But why is clock gating necessary? Assuming an application uses GPIOA, USART1, S
 | Enter low-power mode	| Puts the MCU into a reduced-power operating state| 
 
 Clock gating is one technique used to reduce power consumption. It is not the same as putting the entire microcontroller into sleep mode.
+
+#### APB bus clock vs internal peripheral clock:
+
+A peripheral such as USART2 is connected to APB1. Its bus clock is PCLK1. If PCLK1 is 42 MHz, does that automatically mean every peripheral connected to APB1 operates internally at exactly 42 MHz? The peripheral's internal operating clock is not necessarily identical to its APB bus clock. For example, STM32F407 timers have a special clocking rule,
+
+- If the APB prescaler is 1, timer clock = PCLK.
+- If the APB prescaler is greater than 1, timer clock = 2 × PCLK.
+
+This means a timer connected to APB1 can receive a 84 MHz timer clock even though PCLK1 is only 42 MHz. 
+
+**Example:**
+Suppose,
+- HCLK = 168 MHz
+- APB1 prescaler = 4
+- PCLK1 = 42 MHz
+
+Since APB1 prescaler is greater than 1, the timer clock for PCLK1 = 2 * PCLK1 = 2 * 42 = 84 MHz. 
+
+**STM32F407 timer clock rule :**
+| APB prescaler	| Timer clock | 
+| ÷1	| PCLK | 
+| Greater than ÷1	| 2 × PCLK | 
+
+For example:
+- APB1 prescaler ÷4 -> PCLK1 = 42 MHz -> APB1 timer clock = 84 MHz.
+- APB2 prescaler ÷2 -> PCLK2 = 84 MHz -> APB2 timer clock = 168 MHz.
+It allows timers to operate at a higher frequency even when the APB bus is running at a lower frequency to satisfy its maximum frequency limit.
+
+**Example 2:**
+Suppose:
+- HCLK = 168 MHz
+- APB2 prescaler = 1
+- PCLK2 = 168 MHz (Maximum operating limit is 84MHz)
+APB2 prescaler ÷1 would give PCLK2 = 168 MHz, which is invalid.
+
+Here, the PCLK2 cannot be 168Mhz since its maximum operating limit is 84MHz and thus, APB2 prescaler will be then 2, and therefore PCLK2 = HCLK / APB2 Prescaler = 168 / 2 = 84 MHz (Valid, within maximum  operating limit). Then the timer connected to APB2 will receive clock frequency of 2 * PCLK2 = 2 * 84 = 168 MHz. 
+
+**Compare these two configurations:**
+
+| Parameter	| Configuration A	| Configuration B| 
+|-----------|-----------------|----------------| 
+| HCLK	| 168 MHz	| 168 MHz| 
+| APB2 prescaler	| ÷2	| ÷1| 
+| PCLK2	| 84 MHz	| 168 MHz| 
+| Timer clock	| 168 MHz	| 168 MHz| 
+| Valid?	| Yes	| No (PCLK2 above maximum value| 
+
+The APB bus maximum frequency and the timer's maximum operating frequency are separate specifications
+
+#### Clock relationships:
+```text
+Input Clock source(HSI (Max 16MHz/ HSE (4 -26MHz)/ PLL (24MHz - 168MHz))
+                                  |
+                                  |
+                                  v
+                          SYSCLK (Max 168 MHz)
+                                  |
+                                  |
+                                  v                          
+                  AHB prescaler (frequency divider)
+                   HCLK (HCLK = SYSCLK / AHB Prescaler) 
+                                  |
+                                  |
+                                  v
+APB1 prescaler                                      APB2 prescaler
+    |                                                   | 
+    |                                                   | 
+    v                                                   v
+  PCLK1                                               PCLK2 
+Max 42 MHz                                          Max 84 MHz
+    |                                                   | 
+    |                                                   | 
+    v                                                   v
+Timer clock rule                                  Timer clock rule
+APB1 timer clock                                  APB2 timer clock
+  If APB1 prescaler = 1,                              If APB2 prescaler = 1, APB2 timer clock = PCLK2
+  APB1 timer clock = PCLK1                            else, APB2 timer clock = 2 * PCLK2
+  else, APB1 timer clock = 2 * PCLK1
+
+The timer clock is not necessarily the timer's final counting frequency. A timer has its own prescaler register (TIMx_PSC).
+
+                f_timer
+f_counter = -------------
+                PSC + 1
+
+```
