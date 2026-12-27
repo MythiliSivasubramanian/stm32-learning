@@ -993,3 +993,35 @@ f_counter = -------------
                 PSC + 1
 
 ```
+#### Timer Prescaler (PSC):
+As discussed above, the timer receives its input clock from the APB timer clock rule. But the timer may not need to count at that full frequency. This is where its own prescaler comes in. ie, The timer clock is not necessarily the timer's final counting frequency. A timer has its own prescaler register (TIMx_PSC) inside each STM32 timer. For example,
+- TIM2 has TIM2_PSC.
+- TIM3 has TIM3_PSC.
+- TIM4 has TIM4_PSC.
+
+Unlike the AHB and APB prescalers, which configure the MCU's bus clock distribution, the timer prescaler is configured by us, in our application code.
+
+Need to choose its value based on the timing we want our timer to achieve.
+
+So, what does the timer prescaler do? The timer prescaler divides the incoming timer clock before it reaches the counter. In STM32F407VG,
+
+```text
+                f_timer
+f_counter = -------------
+                PSC + 1
+```
+Its PSC + 1, because the PSC register value is one less than the actual division factor.
+
+**Example:**
+Suppose:
+- Timer input clock = 84 MHz
+- PSC = 83, then 
+```text
+                84 MHz
+f_counter = -------------   = 1 MHz
+                83 + 1 
+                
+
+```
+So the timer counter increments once every microsecond.
+
