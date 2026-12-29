@@ -1070,5 +1070,44 @@ PSC = ----------  - 1
 PSC = 83
 
 ```
-We write 83 into the timers PSC register.
+We write 83 into the timers PSC register. But why is it required to calculate SYSCLK, HCLK and PCLK beforehand? Because the timer prescaler cannot choose its input clock. The clock tree determines the clock supplied to the timer. Timer prescaler only divides that supplied clock.
 
+| Clock configuration	| Who determines it?	| Purpose | 
+|---------------------|---------------------|---------| 
+| SYSCLK	| MCU clock configuration	| Main system clock| 
+| HCLK	| AHB prescaler	| AHB and core clock domain | 
+| PCLK1/PCLK2	| APB prescalers	| Peripheral bus clocks| 
+| Timer clock	| Hardware APB timer rule	| Supplies the timer| 
+| TIMx_PSC	| application	| Controls timer counter frequency| 
+
+So, the clock tree is calculated to understand the timer's available input frequency. Then the PSC is calculated to achieve the timing required by the application.
+
+**Example:**
+Suppose,
+- HCLK = 168 MHz
+- APB1 prescaler = ÷4
+- PCLK1 = 42 MHz
+- Timer connected to APB1
+The timer counter should increment once every microsecond.
+
+Since the APB1 Prescaler is greater than 1, the timer input frequency = 2 * PCLK1 = 2 * 42 MHz = 84 MHz. And the timer should increment once every second. So,
+
+- Timer input clock = 84 MHz
+- Desired counter frequency = 1 MHz (one increment per microsecond)
+
+```text
+          f(timer)
+PSC = ------------------ - 1
+          f(counter)
+          
+          84
+PSC =  -------- - 1
+          1
+          
+    = 83 MHz.
+    
+```
+
+This can be configured as, ```c TIM2 -> PSC = 83U;```` 
+- APB prescaler determines the timer input clock.
+- TIM2_PSC determines how frequently the timer counter increments.
