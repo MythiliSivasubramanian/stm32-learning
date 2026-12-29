@@ -1111,3 +1111,45 @@ PSC =  -------- - 1
 This can be configured as, ```c TIM2 -> PSC = 83U;```` 
 - APB prescaler determines the timer input clock.
 - TIM2_PSC determines how frequently the timer counter increments.
+
+The 3 clock domains and what they actually supply:
+
+| Clock	| What it supplies           | 
+|-------|----------------------------| 
+| HCLK	| Cortex-M4 core and AHB bus | 
+| PCLK1	| APB1 peripheral bus | 
+| PCLK2	| APB2 peripheral bus | 
+
+- GPIO peripherals are connected to AHB1.
+- USART2 is connected to APB1 but USART1 is connected to APB2.
+- Timers have the additional APB timer clock rule as learned above.
+
+**Example :**
+Suppose if configure as,
+- SYSCLK = 168 MHz
+- AHB prescaler = ÷1
+- APB1 prescaler = ÷4
+- APB2 prescaler = ÷2
+What would be the requesting frequencies of, 
+1. HCLK
+2. PCLK1
+3. PCLK2
+
+SYSCLK = 168 MHz (Max 168 MHz, hence valid)
+1.  HCKL = SYSCLK / AHB Prescaler = 168 / 1 = 168 MHz. 
+2.  PCLK1 = HCKL / APB1 Prescaler = 168 / 4 = 42 MHz. (Valid, Max 42 MHz)
+3.  PCLK2 = HCKL / APB2 Prescaler = 168 / 2 = 84 MHz. (Valid, Max 84 MHz)
+
+Now, Calculating the timer clocks using the above configurations,
+- APB1 prescaler = ÷4
+- APB2 prescaler = ÷2
+- PCLK1 = 42 MHz
+- PCLK2 = 84 MHz
+
+What would be the timer clock frequencies for,
+1. A timer connected to APB1?
+2. A timer connected to APB2?
+
+1. Timer connected to APB1: If APB1 prescaler is greater than 1, then timer input clock frequency = 2 * PCLK1 = 2* 42 MHz = 84 MHz.
+
+2. Timer connected to APB2 : If APB2 prescaler is greater than 1, then timer input clock frequency = 2 * PCLK2 = 2* 84 MHz = 168 MHz.
