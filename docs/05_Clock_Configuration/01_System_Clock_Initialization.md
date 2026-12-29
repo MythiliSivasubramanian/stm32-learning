@@ -1153,3 +1153,56 @@ What would be the timer clock frequencies for,
 1. Timer connected to APB1: If APB1 prescaler is greater than 1, then timer input clock frequency = 2 * PCLK1 = 2* 42 MHz = 84 MHz.
 
 2. Timer connected to APB2 : If APB2 prescaler is greater than 1, then timer input clock frequency = 2 * PCLK2 = 2* 84 MHz = 168 MHz.
+
+#### Flash memory latency (wait states):
+
+When the processor runs at a higher frequency, Flash memory needs additional wait states so that the CPU can fetch instructions reliably. This is especially important when switching the STM32F407 to 168 MHz. Lets understand why, how many wait states are needed, and which register controls them before writing the clock initialization code.
+
+STM32F407 has,
+- Cortex-M4 processor.
+- Flash memory, where program instructions are stored.
+- SRAM, which is used for runtime data and can also hold executable code.
+When the processor executes the program, it needs to fetch instructions from memory.
+
+Assuming,
+- CPU clock = 168 MHz.
+- Flash memory cannot provide instruction data quickly enough for every CPU clock cycle at that frequency.
+What happens if the CPU requests instructions faster than Flash can provide them? The CPU may need to wait until the instruction data is available. These additional waiting cycles are called Flash wait states. 
+
+![alt text](../screenshots/FLASH_ACR.png) ![alt text](../screenshots/FLASH_ACR_Bits.png)
+
+But how are these wait states configured?  The STM32F407 has a Flash Access Control Register ```text FLASH_ACR```. Its latency field is LATENCY[2:0] — bits 2:0. These fields controls the number of Flash wait states. Exampole, FLASH->ACR |= (5U << 0); sets the latency field to 5 wait states, assuming the field was previously cleared.
+
+```c
+FLASH -> ACR &= ~(7U << 0);
+FLASH -> ACR |=  (5U << 0);
+```
+Above snipped is the safer way to configure the field. 
+
+#### STM32F407 Flash wait state requirements:
+For the STM32F407 at its specified voltage range, the typical latency table is, 
+
+| SYSCLK frequency	| Flash wait states| 
+|-------------------|------------------| 
+| 0–30 MHz	| 0 | 
+| 30–60 MHz	| 1 | 
+| 60–90 MHz	| 2 | 
+| 90–120 MHz	| 3 | 
+| 120–150 MHz	| 4 | 
+| 150–168 MHz	| 5 | 
+
+At 168 MHz,  5 wait states are required. 
+
+
+
+#### When should Flash latency configured:
+**Before switching the system clock to a higher frequency.** 
+1. Configure Flash latency for 168 MHz.
+2. Configure voltage scaling as required.
+3. Configure and enable PLL.
+4. Wait for PLL ready.
+5. Switch SYSCLK to PLL.
+6. Verify that PLL is selected.
+This avoids running the processor at a frequency that the Flash access configuration cannot support.
+
+Need to configure Flash latency before increasing SYSCLK because the processor must be able to fetch instructions reliably at the new frequency. If switched to 168 MHz first and configure Flash latency afterwards, the processor could attempt to fetch instructions faster than Flash can supply them.
